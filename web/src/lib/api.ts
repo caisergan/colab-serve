@@ -1,0 +1,83 @@
+import type {
+  GlobalSettings,
+  LogEntry,
+  ModelFamily,
+  OverviewResponse,
+  RunnerJob,
+  SettingsResponse,
+} from "@/types";
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getOverview: (refresh = false) =>
+    req<OverviewResponse>(`/api/overview${refresh ? "?refresh=1" : ""}`),
+  getSettings: () => req<SettingsResponse>("/api/settings"),
+  saveGlobalSettings: (payload: GlobalSettings) =>
+    req<{ ok: boolean; settings: SettingsResponse["settings"] }>("/api/settings/global", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  saveModelPreset: (family: ModelFamily, payload: Record<string, unknown>) =>
+    req<{ ok: boolean; settings: SettingsResponse["settings"] }>(`/api/settings/models/${family}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  resetSettings: (target: "all" | "global" | ModelFamily) =>
+    req<{ ok: boolean; settings: SettingsResponse["settings"] }>("/api/settings/reset", {
+      method: "POST",
+      body: JSON.stringify({ target }),
+    }),
+  getLogs: () => req<{ logs: LogEntry[]; job: RunnerJob | null }>("/api/logs"),
+  clearLogs: () => req<{ ok: boolean }>("/api/logs/clear", { method: "POST", body: "{}" }),
+  launchModel: (payload: Record<string, unknown>) =>
+    req<{ ok: boolean; job: RunnerJob }>("/api/actions/launch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  stopVm: (session?: string) =>
+    req<{ ok: boolean; job: RunnerJob }>("/api/actions/stop", {
+      method: "POST",
+      body: JSON.stringify(session ? { session } : {}),
+    }),
+  connectTunnel: (session?: string) =>
+    req<{ ok: boolean; job: RunnerJob }>("/api/actions/tunnel", {
+      method: "POST",
+      body: JSON.stringify(session ? { session } : {}),
+    }),
+  cancelAction: () =>
+    req<{ ok: boolean; cancelled: boolean }>("/api/actions/cancel", {
+      method: "POST",
+      body: "{}",
+    }),
+  startBurst: (payload: {
+    streams: number;
+    max_tokens: number;
+    prompt?: string;
+    shared_prefix?: boolean;
+  }) =>
+    req<{ ok: boolean; running: boolean }>("/api/streams/burst", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelBurst: () =>
+    req<{ ok: boolean; cancelled: boolean }>("/api/streams/cancel", {
+      method: "POST",
+      body: "{}",
+    }),
+  clearStreams: () =>
+    req<{ ok: boolean; removed: number }>("/api/streams/clear", {
+      method: "POST",
+      body: "{}",
+    }),
+};

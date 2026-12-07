@@ -11,7 +11,8 @@
 #   - ds41        [748B · G4, HF_TOKEN]  DeepSeek-V4.1-Flash Abliterated 748B Mix-128G via Project Maya (max intelligence, long download)
 #
 # Usage:
-#   ./start.sh                                                     # Show account/credits + interactive selector (models + active VMs + settings)
+#   ./start.sh                                                     # Show account/credits + interactive selector (models + active VMs + settings + web)
+#   ./start.sh web [--web-port 18101] [--no-open]                  # Launch local Web Dashboard & Live Streams Wall (aliases: ui, dashboard)
 #   ./start.sh settings [show|reset [all|global|<model>]]          # Configure global defaults & per-model presets (~/.config/colab-serve/settings.json)
 #   ./start.sh ssh [SESSION] [--force]                             # Enter an active Colab VM via interactive SSH shell (aliases: shell, connect, enter)
 #   ./start.sh tunnel [SESSION] [--port 18100] [--bg] [--bench]    # Reconnect local API tunnel to an active Colab VM
@@ -24,6 +25,7 @@
 #
 # Examples:
 #   ./start.sh                                     # Interactive account check + model & GPU picker (Enter ×2 launches recommended/preset setup)
+#   ./start.sh web                                 # Open local Web Dashboard & Live Streams Wall on http://127.0.0.1:18101
 #   ./start.sh settings                            # Interactive settings & per-model presets editor
 #   ./start.sh settings show                       # Print saved settings & presets JSON
 #   ./start.sh qwen4-nvfp4                         # Multi-agent #1: Qwen4 NVFP4 + DFlash2 + RadixCache + Mamba L3/64 (G4, speed)
@@ -131,6 +133,8 @@ WAIT_EXPLICIT="0"
 NOTIFY_ON="${COLAB_NOTIFY:-1}"
 NOTIFY_EXPLICIT="0"
 DRY_RUN="0"
+WEB_PORT="18101"
+WEB_NO_OPEN="0"
 
 normalize_qwen_quant() {
   local raw
@@ -202,6 +206,20 @@ while [ $# -gt 0 ]; do
   case "$1" in
     settings|config|preset|presets)
       ACTION_MODE="settings"; SETTINGS_SUBCMD="${SETTINGS_SUBCMD:-menu}"; shift ;;
+    web|ui|dashboard)
+      ACTION_MODE="web"; shift ;;
+    --web-port)
+      [ $# -ge 2 ] || { echo "Missing value for --web-port" >&2; exit 1; }
+      if [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 1 ] && [ "$2" -le 65535 ]; then
+        WEB_PORT="$2"
+      else
+        echo "Invalid --web-port '$2' (expected integer 1..65535)" >&2
+        exit 1
+      fi
+      shift 2
+      ;;
+    --no-open)
+      WEB_NO_OPEN="1"; shift ;;
     ssh|shell|connect|enter|in)
       ACTION_MODE="ssh"; shift ;;
     tunnel|connect-api)
@@ -2038,8 +2056,44 @@ run_settings_action() {
   esac
 }
 
+launch_web_dashboard() {
+  local mode="${1:-exec}"
+  local srv="${SCRIPT_DIR}/dashboard/server.py"
+  if [ ! -f "$srv" ]; then
+    printf '\n  %s✗%s Web dashboard server not found at %s.\n' "$C_RED" "$C_RESET" "$srv" >&2
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '\n  %s✗%s python3 is required to run the web dashboard.\n' "$C_RED" "$C_RESET" >&2
+    return 1
+  fi
+  local args=(
+    "$srv"
+    --web-port "$WEB_PORT"
+    --api-port "$LOCAL_PORT"
+    --config "$CONFIG_FILE"
+  )
+  [ "$WEB_NO_OPEN" = "1" ] && args+=(--no-open)
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '\n  %s[dry-run]%s Would start Web Dashboard on http://127.0.0.1:%s (API port %s, config %s)\n\n' \
+      "$C_CYAN" "$C_RESET" "$WEB_PORT" "$LOCAL_PORT" "$(settings_display_path)"
+    exit 0
+  fi
+  printf '\n  %s▸%s Starting colab-serve Web Dashboard on %shttp://127.0.0.1:%s%s...\n\n' \
+    "$C_CYAN" "$C_RESET" "$C_BOLD" "$WEB_PORT" "$C_RESET"
+  if [ "$mode" = "exec" ]; then
+    exec python3 "${args[@]}"
+  fi
+  python3 "${args[@]}" || true
+}
+
 if [ "$ACTION_MODE" = "settings" ]; then
   run_settings_action
+  exit $?
+fi
+
+if [ "$ACTION_MODE" = "web" ]; then
+  launch_web_dashboard exec
   exit $?
 fi
 
@@ -2105,14 +2159,14 @@ run_interactive_selector() {
       printf '  %sx)%s %sStop active VM%s                  %sClose tunnel & stop Colab billing%s\n' \
         "$C_YELLOW$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
     fi
-    printf '\n  %ss)%s Settings & presets   %sa)%s Switch Colab account   %sq)%s Quit\n\n' \
-      "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '\n  %sw)%s Web dashboard   %ss)%s Settings & presets   %sa)%s Switch account   %sq)%s Quit\n\n' \
+      "$C_CYAN$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET"
 
     local choice="" prompt_lbl
     if [ "${#ACTIVE_SESSIONS[@]}" -gt 0 ]; then
-      prompt_lbl="  ${C_BOLD}Choice [1-4, c=shell, t=tunnel, x=stop, s=settings, a, q, default ${_def_choice}]:${C_RESET} "
+      prompt_lbl="  ${C_BOLD}Choice [1-4, c=shell, t=tunnel, x=stop, w=web, s=settings, a, q, default ${_def_choice}]:${C_RESET} "
     else
-      prompt_lbl="  ${C_BOLD}Model [1-4, s=settings, a, q, default ${_def_choice}]:${C_RESET} "
+      prompt_lbl="  ${C_BOLD}Model [1-4, w=web, s=settings, a, q, default ${_def_choice}]:${C_RESET} "
     fi
     prompt_read "$prompt_lbl" choice
     choice="${choice:-$_def_choice}"
@@ -2124,10 +2178,11 @@ run_interactive_selector() {
       c|C|ssh|shell|connect|enter|in) enter_active_vm menu || true; continue ;;
       t|T|tunnel) tunnel_active_vm || true; continue ;;
       x|X|stop)   stop_active_vm 1 || true; continue ;;
+      w|W|web|ui|dashboard) launch_web_dashboard menu; apply_global_settings; show_account_banner; continue ;;
       s|S|settings|config|preset|presets) run_settings_menu 0; apply_global_settings; continue ;;
       a|A|account|switch) switch_colab_account; continue ;;
       q|Q|quit|exit) printf '  Bye.\n\n'; exit 0 ;;
-      *) printf '  %sInvalid choice.%s Enter 1-4, c, t, x, s, a, or q.\n' "$C_YELLOW" "$C_RESET" ;;
+      *) printf '  %sInvalid choice.%s Enter 1-4, c, t, x, w, s, a, or q.\n' "$C_YELLOW" "$C_RESET" ;;
     esac
   done
 

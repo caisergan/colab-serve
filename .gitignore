@@ -15,3 +15,9 @@ Thumbs.db
 *.pid
 *.sock
 tmp/
+.build/
+
+# Python & Web build dependencies (keep web/dist tracked for zero-install ./start.sh web)
+__pycache__/
+*.pyc
+web/node_modules/
