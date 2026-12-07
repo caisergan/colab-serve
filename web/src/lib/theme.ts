@@ -47,10 +47,10 @@ export const THEME_PALETTES: PaletteMeta[] = [
   {
     id: "obsidian",
     name: "Obsidian",
-    tagline: "Warm obsidian charcoal + brass amber",
+    tagline: "Neutral graphite + signal blue (high contrast)",
     preview: {
-      dark: { bg: "#0c0b0a", sidebar: "#141210", card: "#1a1815", border: "#302c28", accent: "#e5a64e", ink: "#f2ede7" },
-      light: { bg: "#f9f7f3", sidebar: "#f1ede6", card: "#fdfcfa", border: "#ded8ce", accent: "#b8741e", ink: "#1f1c19" },
+      dark: { bg: "#121418", sidebar: "#171a1e", card: "#1d2025", border: "#363a41", accent: "#6aa8ff", ink: "#f4f6f9" },
+      light: { bg: "#f6f7f9", sidebar: "#eff1f4", card: "#fefefe", border: "#d9dce1", accent: "#2f6bd6", ink: "#181b20" },
     },
   },
   {
@@ -108,7 +108,7 @@ export interface AccentMeta {
 }
 
 export const THEME_ACCENTS: AccentMeta[] = [
-  { id: "default", label: "Palette", swatchDark: "conic-gradient(#e5a64e, #3ecf8e, #7cc6e8, #cba6f7, #e5a64e)", swatchLight: "conic-gradient(#b8741e, #17885a, #2578a5, #8839ef, #b8741e)" },
+  { id: "default", label: "Palette", swatchDark: "conic-gradient(#6aa8ff, #3ecf8e, #7cc6e8, #cba6f7, #6aa8ff)", swatchLight: "conic-gradient(#2f6bd6, #17885a, #2578a5, #8839ef, #2f6bd6)" },
   { id: "amber", label: "Amber", swatchDark: "#e5a64e", swatchLight: "#b8741e" },
   { id: "emerald", label: "Emerald", swatchDark: "#3ecf8e", swatchLight: "#17885a" },
   { id: "cobalt", label: "Cobalt", swatchDark: "#6ba4ff", swatchLight: "#2563c9" },

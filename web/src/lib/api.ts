@@ -8,8 +8,13 @@ import type {
   RunnerJob,
   SettingsResponse,
 } from "@/types";
+import { IS_MOCK } from "@/lib/events";
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  if (IS_MOCK) {
+    const { getMock } = await import("./mock");
+    return (await getMock().handle(url, init)) as T;
+  }
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
     ...init,

@@ -1,680 +1,384 @@
 import * as React from "react";
 import {
-  Activity,
+  Boxes,
   CheckCircle2,
-  Cpu,
+  Flame,
   Loader2,
-  SlidersHorizontal,
+  Moon,
+  Palette,
+  PanelBottom,
+  Play,
+  Radar,
+  RefreshCw,
+  Search,
   Square,
+  Sun,
+  Terminal,
   TerminalSquare,
   X,
   XCircle,
 } from "lucide-react";
-import type {
-  AllocatorState,
-  BurstResult,
-  LogEntry,
-  ModelFamily,
-  OverviewResponse,
-  ProxyInfo,
-  RunnerJob,
-  ServerTelemetry,
-  StreamsSnapshot,
-} from "@/types";
-import { api } from "@/lib/api";
-import {
-  applyAppearanceToDom,
-  DEFAULT_APPEARANCE,
-  loadStoredAppearance,
-  resolveIsDark,
-  sanitizeAppearance,
-  type AppearanceConfig,
-} from "@/lib/theme";
-import { fireMachineNotification } from "@/lib/notify";
-import { cn } from "@/lib/utils";
-import { Badge, Button, Skeleton } from "@/components/ui/primitives";
+import type { ModelFamily } from "@/types";
+import { useDashboard } from "@/hooks/useDashboard";
+import { IS_MOCK } from "@/lib/events";
+import { cn, formatElapsed } from "@/lib/utils";
+import { Button } from "@/components/ui/primitives";
+import { Kbd } from "@/components/ui/kit";
 import { LiveLogStream } from "@/components/ui/LiveLogStream";
-import { StreamsView } from "@/components/StreamsView";
-import { ControlPlaneView } from "@/components/ControlPlaneView";
-import { SettingsView } from "@/components/SettingsView";
 import { ThemePopover } from "@/components/ThemePopover";
+import { MobileNav, ROUTES, Sidebar, type RouteKey } from "@/components/shell/Sidebar";
+import { StatusBar } from "@/components/shell/StatusBar";
+import { CommandPalette, type Command } from "@/components/shell/CommandPalette";
+import { Toaster } from "@/components/shell/Toaster";
+import { StreamDrawer } from "@/components/streams/StreamTile";
+import { OverviewPage } from "@/pages/OverviewPage";
+import { StreamsPage } from "@/pages/StreamsPage";
+import { MachinesPage } from "@/pages/MachinesPage";
+import { ModelsPage } from "@/pages/ModelsPage";
+import { SettingsPage, type SettingsTab } from "@/pages/SettingsPage";
 
-type TabKey = "streams" | "control" | "logs" | "settings";
-type SettingsSectionKey = "appearance" | "global" | ModelFamily | "raw";
+/* --------------------------------- Routing -------------------------------- */
+interface Route {
+  key: RouteKey;
+  model: ModelFamily;
+  settingsTab: SettingsTab;
+}
+const FAMILIES: ModelFamily[] = ["qwen4-nvfp4", "qwen4", "glm53", "ds41"];
 
-interface ToastMsg {
-  id: number;
-  text: string;
-  tone: "info" | "success" | "error";
+function parseHash(): Route {
+  const [, key = "overview", sub] = window.location.hash.split("/");
+  const k = (Object.keys(ROUTES) as RouteKey[]).includes(key as RouteKey) ? (key as RouteKey) : "overview";
+  return {
+    key: k,
+    model: FAMILIES.includes(sub as ModelFamily) ? (sub as ModelFamily) : "qwen4-nvfp4",
+    settingsTab: sub === "appearance" || sub === "raw" ? sub : "general",
+  };
 }
 
-function formatElapsedClock(secs: number): string {
-  const s = Math.max(0, Math.floor(secs));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+function useHashRoute(): [Route, (key: RouteKey, sub?: string) => void] {
+  const [route, setRoute] = React.useState<Route>(() => parseHash());
+  React.useEffect(() => {
+    const on = () => setRoute(parseHash());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const navigate = React.useCallback((key: RouteKey, sub?: string) => {
+    window.location.hash = sub ? `/${key}/${sub}` : `/${key}`;
+  }, []);
+  return [route, navigate];
 }
 
 export default function App() {
-  const [tab, setTab] = React.useState<TabKey>("streams");
-  const [settingsSection, setSettingsSection] = React.useState<SettingsSectionKey>("appearance");
+  const dash = useDashboard();
+  const { overview, logs, live, actions, refresh, refreshing } = dash;
+  const [route, navigate] = useHashRoute();
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [consoleOpen, setConsoleOpen] = React.useState(false);
+  const [streamId, setStreamId] = React.useState<string | null>(null);
+  const mainRef = React.useRef<HTMLElement>(null);
 
-  const [appearance, setAppearance] = React.useState<AppearanceConfig>(() => loadStoredAppearance());
-  const [isDark, setIsDark] = React.useState<boolean>(() => resolveIsDark(loadStoredAppearance().mode));
-  const hydratedUiRef = React.useRef(false);
+  React.useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+    setStreamId(null);
+  }, [route.key]);
 
-  const [overview, setOverview] = React.useState<OverviewResponse | null>(null);
-  const [logs, setLogs] = React.useState<LogEntry[]>([]);
-  const [refreshing, setRefreshing] = React.useState(false);
-  const [sseConnected, setSseConnected] = React.useState(false);
-  const [toast, setToast] = React.useState<ToastMsg | null>(null);
-  const prevAllocStatusRef = React.useRef<AllocatorState["status"]>("idle");
+  const go = React.useCallback((r: RouteKey) => navigate(r), [navigate]);
+  const openStream = React.useCallback((id: string) => setStreamId(id), []);
+  const toggleConsole = React.useCallback(() => setConsoleOpen((v) => !v), []);
 
-  const notify = React.useCallback((text: string, tone: "info" | "success" | "error" = "info") => {
-    const id = Date.now();
-    setToast({ id, text, tone });
-    setTimeout(() => {
-      setToast((cur) => (cur && cur.id === id ? null : cur));
-    }, 4000);
+  /* ---------------------------- Keyboard shortcuts --------------------------- */
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (e.ctrlKey && e.key === "`") {
+        e.preventDefault();
+        setConsoleOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Apply appearance & react to OS color-scheme changes when mode === "system"
-  React.useEffect(() => {
-    setIsDark(applyAppearanceToDom(appearance));
-    if (appearance.mode !== "system" || typeof window === "undefined" || !window.matchMedia) {
-      return;
-    }
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => setIsDark(applyAppearanceToDom(appearance));
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [appearance]);
-
-  const updateAppearance = React.useCallback(
-    (patch: Partial<AppearanceConfig>) => {
-      setAppearance((prev) => {
-        const next = sanitizeAppearance({ ...prev, ...patch });
-        setIsDark(applyAppearanceToDom(next));
-        void api.saveUiSettings(next).catch(() => {});
-        return next;
-      });
-    },
-    []
-  );
-
-  const resetAppearance = React.useCallback(() => {
-    setAppearance(DEFAULT_APPEARANCE);
-    setIsDark(applyAppearanceToDom(DEFAULT_APPEARANCE));
-    void api.resetSettings("ui").catch(() => {});
-    notify("Reset appearance to Obsidian Dark", "info");
-  }, [notify]);
-
-  const fetchOverview = React.useCallback(
-    async (force = false) => {
-      if (force) setRefreshing(true);
-      try {
-        const [ov, lg] = await Promise.all([api.getOverview(force), api.getLogs()]);
-        setOverview(ov);
-        setLogs(lg.logs);
-        prevAllocStatusRef.current = ov.allocator?.status ?? "idle";
-
-        // Sync saved UI theme from settings.json on first load if present
-        if (!hydratedUiRef.current && ov.ui && Object.keys(ov.ui).length > 0) {
-          hydratedUiRef.current = true;
-          const merged = sanitizeAppearance(ov.ui);
-          setAppearance(merged);
-          setIsDark(applyAppearanceToDom(merged));
-        } else {
-          hydratedUiRef.current = true;
-        }
-      } catch (err) {
-        notify(err instanceof Error ? err.message : "Failed to reach dashboard backend", "error");
-      } finally {
-        if (force) setRefreshing(false);
-      }
-    },
-    [notify]
-  );
-
-  React.useEffect(() => {
-    void fetchOverview(false);
-  }, [fetchOverview]);
-
-  // Real-time SSE connection
-  React.useEffect(() => {
-    const es = new EventSource("/api/events");
-    es.onopen = () => setSseConnected(true);
-    es.onerror = () => setSseConnected(false);
-
-    es.addEventListener("streams_tick", (ev) => {
-      try {
-        const snap = JSON.parse((ev as MessageEvent).data) as StreamsSnapshot;
-        setOverview((prev) => (prev ? { ...prev, streams: snap } : prev));
-      } catch {
-        // ignore
-      }
-    });
-
-    es.addEventListener("telemetry_tick", (ev) => {
-      try {
-        const msg = JSON.parse((ev as MessageEvent).data) as {
-          server: ServerTelemetry;
-          proxy: ProxyInfo;
-          job: RunnerJob | null;
-          allocator?: AllocatorState;
-          burst_running: boolean;
-        };
-        setOverview((prev) =>
-          prev
-            ? {
-                ...prev,
-                server: msg.server,
-                proxy: msg.proxy,
-                job: msg.job,
-                allocator: msg.allocator ?? prev.allocator,
-                burst_running: msg.burst_running,
-              }
-            : prev
-        );
-      } catch {
-        // ignore
-      }
-    });
-
-    es.addEventListener("allocate_state", (ev) => {
-      try {
-        const nextAlloc = JSON.parse((ev as MessageEvent).data) as AllocatorState;
-        const prevStatus = prevAllocStatusRef.current;
-        prevAllocStatusRef.current = nextAlloc.status;
-
-        setOverview((prev) => (prev ? { ...prev, allocator: nextAlloc } : prev));
-
-        if (prevStatus === "searching" && nextAlloc.status === "found") {
-          const gpu = nextAlloc.allocated_gpu || nextAlloc.current_gpu || "GPU";
-          const sess = nextAlloc.session || "colab-g4";
-          const title = `Colab ${gpu} Machine Found`;
-          const body = `Session '${sess}' allocated on cycle #${nextAlloc.cycle}. Ready to launch a model.`;
-          fireMachineNotification(title, body, "success");
-          notify(`${title} (${sess})`, "success");
-          void fetchOverview(true);
-        } else if (prevStatus === "searching" && nextAlloc.status === "error") {
-          const title = "Colab Machine Allocation Failed";
-          const body = nextAlloc.error || nextAlloc.message || "Allocation rejected";
-          fireMachineNotification(title, body, "error");
-          notify(body, "error");
-        }
-      } catch {
-        // ignore
-      }
-    });
-
-    es.addEventListener("log_line", (ev) => {
-      try {
-        const entry = JSON.parse((ev as MessageEvent).data) as LogEntry;
-        setLogs((prev) => {
-          const next = [...prev, entry];
-          return next.length > 800 ? next.slice(next.length - 800) : next;
+  /* --------------------------------- Commands -------------------------------- */
+  const commands = React.useMemo<Command[]>(() => {
+    const list: Command[] = (Object.keys(ROUTES) as RouteKey[]).map((k) => ({
+      id: `nav:${k}`,
+      group: "Go to",
+      label: ROUTES[k].label,
+      hint: ROUTES[k].blurb,
+      Icon: ROUTES[k].Icon,
+      run: () => navigate(k),
+    }));
+    if (overview) {
+      const busy = Boolean(overview.job?.running);
+      for (const m of overview.catalog) {
+        list.push({
+          id: `launch:${m.id}`,
+          group: "Models",
+          label: `Launch ${m.shortTitle}`,
+          hint: m.id,
+          Icon: Play,
+          keywords: `start run ${m.id} ${m.title}`,
+          disabled: busy,
+          run: () => void actions.launch(m.id),
         });
-      } catch {
-        // ignore
       }
-    });
-
-    es.addEventListener("logs_cleared", () => setLogs([]));
-
-    es.addEventListener("job_state", (ev) => {
-      try {
-        const job = JSON.parse((ev as MessageEvent).data) as RunnerJob;
-        setOverview((prev) => (prev ? { ...prev, job } : prev));
-        if (!job.running) {
-          void fetchOverview(true);
+      for (const m of overview.catalog) {
+        list.push({
+          id: `dry:${m.id}`,
+          group: "Models",
+          label: `Dry-run ${m.shortTitle}`,
+          hint: "validate, no billing",
+          Icon: Terminal,
+          keywords: `dry validate ${m.id}`,
+          disabled: busy,
+          run: () => void actions.launch(m.id, true),
+        });
+        list.push({
+          id: `preset:${m.id}`,
+          group: "Models",
+          label: `Edit ${m.shortTitle} preset`,
+          Icon: Boxes,
+          keywords: `configure settings ${m.id}`,
+          run: () => navigate("models", m.id),
+        });
+      }
+      const searching = overview.allocator.status === "searching";
+      list.push(
+        {
+          id: "alloc:g4",
+          group: "Machines",
+          label: "Allocate G4 machine",
+          hint: "12.35 CU/h",
+          Icon: Radar,
+          disabled: searching,
+          run: () => void actions.allocate("G4", overview.effective_global.session),
+        },
+        {
+          id: "alloc:auto",
+          group: "Machines",
+          label: "Allocate first available GPU",
+          hint: overview.effective_global.gpu_order,
+          Icon: Radar,
+          disabled: searching,
+          run: () => void actions.allocate("auto", overview.effective_global.session),
+        },
+        {
+          id: "alloc:cancel",
+          group: "Machines",
+          label: "Cancel GPU search",
+          Icon: Square,
+          disabled: !searching,
+          run: () => void actions.cancelAllocate(),
+        },
+        ...overview.colab.sessions.map<Command>((s) => ({
+          id: `stop:${s.name}`,
+          group: "Machines",
+          label: `Stop VM ${s.name}`,
+          hint: `${s.gpu} · ends billing`,
+          Icon: Square,
+          keywords: "stop billing shutdown",
+          run: () => {
+            if (window.confirm(`Stop ${s.name} and end Colab billing?`)) void actions.stopVm(s.name);
+          },
+        })),
+        {
+          id: "burst:8",
+          group: "Streams",
+          label: "Run 8× benchmark burst",
+          hint: "256 tok",
+          Icon: Flame,
+          disabled: !overview.server.online || overview.burst_running,
+          run: () => {
+            navigate("streams");
+            void actions.burst(8, 256);
+          },
+        },
+        {
+          id: "job:cancel",
+          group: "System",
+          label: `Cancel ${overview.job?.name ?? "job"}`,
+          Icon: Square,
+          disabled: !busy,
+          run: () => void actions.cancelJob(),
         }
-      } catch {
-        // ignore
-      }
-    });
-
-    es.addEventListener("burst_state", (ev) => {
-      try {
-        const msg = JSON.parse((ev as MessageEvent).data) as {
-          running: boolean;
-          result?: BurstResult;
-        };
-        setOverview((prev) =>
-          prev
-            ? {
-                ...prev,
-                burst_running: msg.running,
-                last_burst: msg.result ?? prev.last_burst,
-              }
-            : prev
-        );
-      } catch {
-        // ignore
-      }
-    });
-
-    return () => {
-      es.close();
-    };
-  }, [fetchOverview, notify]);
-
-  const handleCancelJob = async () => {
-    try {
-      await api.cancelAction();
-      notify("Sent cancel signal to active job", "info");
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Cancel failed", "error");
+      );
     }
-  };
-
-  const handleCancelAllocate = async () => {
-    try {
-      await api.cancelAllocate();
-      notify("Cancelling GPU machine search...", "info");
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Cancel failed", "error");
-    }
-  };
-
-  const handleDismissAllocate = async () => {
-    try {
-      await api.dismissAllocate();
-    } catch {
-      // ignore
-    }
-  };
+    list.push(
+      { id: "console", group: "System", label: consoleOpen ? "Hide console" : "Show console", hint: "⌃`", Icon: PanelBottom, run: toggleConsole },
+      { id: "refresh", group: "System", label: "Refresh status", Icon: RefreshCw, run: () => void refresh(true) },
+      {
+        id: "theme",
+        group: "System",
+        label: dash.isDark ? "Switch to light mode" : "Switch to dark mode",
+        Icon: dash.isDark ? Sun : Moon,
+        run: () => dash.updateAppearance({ mode: dash.isDark ? "light" : "dark" }),
+      },
+      { id: "appearance", group: "System", label: "Appearance settings", Icon: Palette, run: () => navigate("settings", "appearance") }
+    );
+    return list;
+  }, [overview, actions, navigate, consoleOpen, toggleConsole, refresh, dash]);
 
   const alloc = overview?.allocator;
-  const isSearchingMachine = alloc?.status === "searching";
-
-  const navItems: Array<{
-    id: TabKey;
-    label: string;
-    Icon: React.ComponentType<{ className?: string }>;
-    pill?: React.ReactNode;
-  }> = [
-    {
-      id: "streams",
-      label: "Live Streams",
-      Icon: Activity,
-      pill:
-        overview && overview.streams.active_streams > 0 ? (
-          <Badge variant="success" dot="success" pulse>
-            {overview.streams.active_streams}
-          </Badge>
-        ) : undefined,
-    },
-    {
-      id: "control",
-      label: "Control Plane",
-      Icon: Cpu,
-      pill: isSearchingMachine ? (
-        <Badge variant="warning" dot="warning" pulse>
-          SEARCH
-        </Badge>
-      ) : overview && overview.colab.sessions.length > 0 ? (
-        <Badge variant="brand">{overview.colab.sessions.length} VM</Badge>
-      ) : undefined,
-    },
-    {
-      id: "logs",
-      label: "Live Logs",
-      Icon: TerminalSquare,
-      pill: overview?.job?.running ? (
-        <Badge variant="warning" dot="warning" pulse>
-          RUN
-        </Badge>
-      ) : undefined,
-    },
-    {
-      id: "settings",
-      label: "Settings & Presets",
-      Icon: SlidersHorizontal,
-      pill:
-        overview && overview.saved_models.length > 0 ? (
-          <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-            {overview.saved_models.length}
-          </span>
-        ) : undefined,
-    },
-  ];
+  const stream = streamId ? overview?.streams.streams.find((s) => s.id === streamId) ?? null : null;
+  const meta = ROUTES[route.key];
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-      {/* Sidebar Rail */}
-      <aside className="flex shrink-0 flex-col border-b border-border bg-sidebar md:sticky md:top-0 md:h-screen md:w-58 md:border-r md:border-b-0">
-        {/* Brand + Quick Theme Popover */}
-        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3.5">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md border border-accent-brand/40 bg-accent-brand/15 font-mono text-xs font-bold text-accent-brand">
-              C
-            </span>
-            <div>
-              <div className="font-mono text-xs font-semibold tracking-tight text-foreground">
-                colab-serve
-              </div>
-              <div className="flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    overview?.server.online
-                      ? "bg-success"
-                      : isSearchingMachine
-                        ? "bg-warning animate-pulse"
-                        : "bg-muted-foreground/45"
-                  )}
-                />
-                {overview?.server.online
-                  ? "model online"
-                  : isSearchingMachine
-                    ? "searching gpu"
-                    : "standby"}
-              </div>
-            </div>
-          </div>
+    <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex min-h-0 flex-1">
+        <Sidebar route={route.key} onNavigate={go} overview={overview} />
 
-          <ThemePopover
-            appearance={appearance}
-            isDark={isDark}
-            onUpdate={updateAppearance}
-            onOpenFullAppearance={() => {
-              setSettingsSection("appearance");
-              setTab("settings");
-            }}
-          />
-        </div>
-
-        {/* Navigation */}
-        <nav className="flex gap-1 overflow-x-auto p-2 md:flex-1 md:flex-col md:overflow-visible">
-          {navItems.map(({ id, label, Icon, pill }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer",
-                  active
-                    ? "bg-card-elevated text-foreground"
-                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon
-                    className={cn(
-                      "h-3.5 w-3.5 shrink-0",
-                      active ? "text-accent-brand" : "text-muted-foreground"
-                    )}
-                  />
-                  {label}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Top bar */}
+          <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-4 sm:px-6">
+            <div className="flex min-w-0 items-baseline gap-3">
+              <h1 className="text-[15px] font-medium tracking-tight text-foreground">{meta.label}</h1>
+              <span className="hidden truncate text-[12px] text-muted-foreground lg:inline">{meta.blurb}</span>
+              {IS_MOCK && (
+                <span className="rounded-[3px] border border-warning/40 bg-warning/10 px-1.5 py-px font-mono text-[10px] uppercase tracking-wider text-warning">
+                  mock data
                 </span>
-                {pill}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Sidebar Footer Status */}
-        <div className="hidden space-y-2.5 border-t border-border p-3 md:block">
-          {isSearchingMachine && alloc && (
-            <div className="rounded-md border border-accent-brand/40 bg-accent-brand/10 p-2.5">
-              <div className="flex items-center justify-between gap-1 font-mono text-[10.5px]">
-                <span className="inline-flex items-center gap-1.5 truncate font-semibold text-accent-brand">
-                  <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-                  Searching {alloc.current_gpu || alloc.gpu_pref}
-                </span>
-                <span className="tabular-nums text-muted-foreground">
-                  {formatElapsedClock(alloc.elapsed_s)}
-                </span>
-              </div>
-              <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-                cycle #{alloc.cycle}
-                {alloc.retry_in_s !== null ? ` · retry ${alloc.retry_in_s}s` : ""}
-              </p>
-              <Button
-                size="xs"
-                variant="destructive"
-                className="mt-2 w-full"
-                onClick={handleCancelAllocate}
-              >
-                <Square className="h-2.5 w-2.5" />
-                Cancel Search
-              </Button>
-            </div>
-          )}
-
-          {overview?.job?.running && (
-            <div className="rounded-md border border-warning/35 bg-warning/8 p-2.5">
-              <div className="flex items-center justify-between gap-1 font-mono text-[10.5px]">
-                <span className="truncate font-semibold text-warning">{overview.job.name}</span>
-                <span className="tabular-nums text-muted-foreground">
-                  {overview.job.elapsed_s.toFixed(0)}s
-                </span>
-              </div>
-              <Button
-                size="xs"
-                variant="destructive"
-                className="mt-2 w-full"
-                onClick={handleCancelJob}
-              >
-                <Square className="h-2.5 w-2.5" />
-                Cancel Job
-              </Button>
-            </div>
-          )}
-
-          <div className="space-y-1 font-mono text-[10.5px] text-muted-foreground">
-            <div className="flex items-center justify-between">
-              <span>Credits</span>
-              <span className="tabular-nums text-foreground">
-                {overview?.colab.balance_cu !== null && overview?.colab.balance_cu !== undefined
-                  ? `${overview.colab.balance_cu.toFixed(1)} CU`
-                  : "—"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Endpoint</span>
-              <span className="tabular-nums text-foreground">
-                :{overview?.proxy.client_port ?? 18100}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span>Live Feed</span>
-              <span className={sseConnected ? "text-success" : "text-warning"}>
-                {sseConnected ? "SSE live" : "reconnecting"}
-              </span>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Content Surface */}
-      <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-7">
-        {/* Global Machine Allocation Status Banner */}
-        {alloc && alloc.status !== "idle" && alloc.status !== "cancelled" && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={cn(
-              "mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5",
-              alloc.status === "searching" && "border-accent-brand/45 bg-accent-brand/10",
-              alloc.status === "found" && "border-success/40 bg-success/10",
-              alloc.status === "error" && "border-destructive/40 bg-destructive/10"
-            )}
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              {alloc.status === "searching" && (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent-brand" />
               )}
-              {alloc.status === "found" && (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
-              )}
-              {alloc.status === "error" && (
-                <XCircle className="h-4 w-4 shrink-0 text-destructive" />
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
-                  {alloc.status === "searching" && (
-                    <>
-                      <span>Searching for GPU Machine...</span>
-                      <Badge variant="brand">
-                        {alloc.candidates.length > 1
-                          ? alloc.candidates.join(" → ")
-                          : alloc.current_gpu || alloc.gpu_pref}
-                      </Badge>
-                      <span className="font-mono text-[11px] font-normal tabular-nums text-muted-foreground">
-                        cycle #{alloc.cycle} · {formatElapsedClock(alloc.elapsed_s)}
-                      </span>
-                    </>
-                  )}
-                  {alloc.status === "found" && (
-                    <>
-                      <span>
-                        Machine Found: Colab {alloc.allocated_gpu} ({alloc.session})
-                      </span>
-                      <Badge variant="success">Ready</Badge>
-                    </>
-                  )}
-                  {alloc.status === "error" && <span>Machine Allocation Failed</span>}
-                </div>
-                <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                  {alloc.error || alloc.message}
-                </p>
-              </div>
             </div>
-
             <div className="flex shrink-0 items-center gap-1.5">
-              {alloc.status === "searching" ? (
-                <Button size="xs" variant="destructive" onClick={handleCancelAllocate}>
-                  <Square className="h-3 w-3" />
-                  Cancel
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                className="hidden h-8 w-64 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-left text-[12.5px] text-muted-foreground transition-colors hover:border-border-strong sm:flex"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span className="flex-1">Search or run a command…</span>
+                <Kbd>⌘K</Kbd>
+              </button>
+              <Button size="icon" variant="ghost" aria-label="Search" className="sm:hidden" onClick={() => setPaletteOpen(true)}>
+                <Search className="h-4 w-4" />
+              </Button>
+              <Button size="icon" variant="ghost" aria-label="Refresh status" onClick={() => void refresh(true)} disabled={refreshing}>
+                <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+              </Button>
+              <ThemePopover
+                appearance={dash.appearance}
+                isDark={dash.isDark}
+                onUpdate={dash.updateAppearance}
+                onOpenFullAppearance={() => navigate("settings", "appearance")}
+              />
+            </div>
+          </header>
+          <MobileNav route={route.key} onNavigate={go} />
+
+          {/* Allocation banner (found / error only — searching lives in the status bar) */}
+          {alloc && (alloc.status === "found" || alloc.status === "error") && route.key !== "machines" && (
+            <div
+              role="status"
+              className={cn(
+                "flex items-center justify-between gap-3 border-b px-4 py-2 text-[12.5px] sm:px-6",
+                alloc.status === "found" ? "border-success/25 bg-success/[0.07]" : "border-destructive/25 bg-destructive/[0.07]"
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2 text-foreground">
+                {alloc.status === "found" ? <CheckCircle2 className="h-4 w-4 shrink-0 text-success" /> : <XCircle className="h-4 w-4 shrink-0 text-destructive" />}
+                <span className="truncate">
+                  {alloc.status === "found"
+                    ? `Colab ${alloc.allocated_gpu} ready as ${alloc.session} — found on cycle #${alloc.cycle} after ${formatElapsed(alloc.elapsed_s)}`
+                    : alloc.error || alloc.message || "Machine allocation failed"}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1">
+                {alloc.status === "found" && (
+                  <Button size="xs" variant="primary" onClick={() => navigate("models")}>Launch a model</Button>
+                )}
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Dismiss" onClick={() => void actions.dismissAllocate()}>
+                  <X className="h-3.5 w-3.5" />
                 </Button>
-              ) : (
-                <>
-                  {alloc.status === "found" && tab !== "control" && (
-                    <Button size="xs" variant="primary" onClick={() => setTab("control")}>
-                      Launch a Model
-                    </Button>
+              </span>
+            </div>
+          )}
+
+          {/* Content */}
+          <main ref={mainRef} className={cn("min-h-0 flex-1 overflow-y-auto", route.key === "logs" ? "p-0" : "px-4 py-5 sm:px-6")}>
+            {!overview ? (
+              <div className="space-y-4">
+                <div className="h-14 w-80 animate-pulse rounded-lg bg-muted/60" />
+                <div className="h-20 animate-pulse rounded-lg bg-muted/60" />
+                <div className="grid gap-px lg:grid-cols-12">
+                  <div className="h-72 animate-pulse rounded-lg bg-muted/60 lg:col-span-8" />
+                  <div className="h-72 animate-pulse rounded-lg bg-muted/60 lg:col-span-4" />
+                </div>
+              </div>
+            ) : (
+              <div key={route.key} className="animate-[page-in_220ms_ease-out]">
+                {route.key === "overview" && (
+                  <OverviewPage dash={dash} onNavigate={go} onOpenStream={openStream} onToggleConsole={() => setConsoleOpen(true)} />
+                )}
+                {route.key === "streams" && <StreamsPage dash={dash} onNavigate={go} onOpenStream={openStream} />}
+                {route.key === "machines" && <MachinesPage dash={dash} onNavigate={go} />}
+                {route.key === "models" && (
+                  <ModelsPage dash={dash} selected={route.model} onSelect={(f) => navigate("models", f)} />
+                )}
+                {route.key === "logs" && (
+                  <div className="flex h-full flex-col p-4 sm:p-6">
+                    <LiveLogStream
+                      entries={logs}
+                      streaming={Boolean(overview.job?.running || overview.burst_running || alloc?.status === "searching")}
+                      onClear={() => void actions.clearLogs()}
+                      className="min-h-[70vh] flex-1"
+                    />
+                  </div>
+                )}
+                {route.key === "settings" && (
+                  <SettingsPage dash={dash} tab={route.settingsTab} onTab={(t) => navigate("settings", t)} />
+                )}
+              </div>
+            )}
+          </main>
+
+          {/* Console panel */}
+          {consoleOpen && route.key !== "logs" && (
+            <section className="flex h-[38vh] min-h-56 shrink-0 flex-col border-t border-border bg-sidebar animate-[console-in_200ms_cubic-bezier(0.32,0.72,0,1)]">
+              <div className="flex h-8 shrink-0 items-center justify-between border-b border-border px-4">
+                <span className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                  <TerminalSquare className="h-3.5 w-3.5" /> console
+                  {overview?.job?.running && (
+                    <span className="inline-flex items-center gap-1 text-accent-brand">
+                      <Loader2 className="h-3 w-3 animate-spin" /> {overview.job.name}
+                    </span>
                   )}
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label="Dismiss allocation status"
-                    onClick={handleDismissAllocate}
-                  >
+                </span>
+                <span className="flex items-center gap-1">
+                  <Button size="xs" variant="ghost" onClick={() => navigate("logs")}>Open full logs</Button>
+                  <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Close console" onClick={() => setConsoleOpen(false)}>
                     <X className="h-3.5 w-3.5" />
                   </Button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {!overview ? (
-          <div className="space-y-4">
-            <Skeleton className="h-8 w-64" />
-            <div className="grid grid-cols-4 gap-3">
-              <Skeleton className="col-span-2 h-24" />
-              <Skeleton className="h-24" />
-              <Skeleton className="h-24" />
-            </div>
-            <Skeleton className="h-64 w-full" />
-          </div>
-        ) : (
-          <>
-            {tab === "streams" && (
-              <StreamsView
-                streams={overview.streams}
-                server={overview.server}
-                proxy={overview.proxy}
-                burstRunning={overview.burst_running}
-                lastBurst={overview.last_burst}
-                onNotify={notify}
-                onJumpToControl={() => setTab("control")}
-              />
-            )}
-
-            {tab === "control" && (
-              <ControlPlaneView
-                overview={overview}
-                refreshing={refreshing}
-                onRefresh={() => void fetchOverview(true)}
-                onNotify={notify}
-                onJumpToLogs={() => setTab("logs")}
-                onEditPreset={(family) => {
-                  setSettingsSection(family);
-                  setTab("settings");
-                }}
-              />
-            )}
-
-            {tab === "logs" && (
-              <div className="flex h-[calc(100vh-3.5rem)] flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h1 className="text-base font-semibold tracking-tight text-foreground">
-                      Live Console Logs
-                    </h1>
-                    <p className="text-xs text-muted-foreground">
-                      Real-time output from start.sh, tunnel.sh, stop.sh, machine allocator, tap proxy, and benchmark bursts.
-                    </p>
-                  </div>
-                  {overview.job?.running && (
-                    <div className="flex items-center gap-2">
-                      <Badge variant="warning" dot="warning" pulse>
-                        {overview.job.name} · {overview.job.elapsed_s.toFixed(0)}s
-                      </Badge>
-                      <Button size="xs" variant="destructive" onClick={handleCancelJob}>
-                        <Square className="h-3 w-3" />
-                        Cancel
-                      </Button>
-                    </div>
-                  )}
-                </div>
-
+                </span>
+              </div>
+              <div className="min-h-0 flex-1 p-2">
                 <LiveLogStream
                   entries={logs}
-                  streaming={Boolean(overview.job?.running || overview.burst_running || isSearchingMachine)}
-                  onClear={() => void api.clearLogs()}
-                  className="min-h-0 flex-1"
+                  streaming={Boolean(overview?.job?.running || overview?.burst_running || alloc?.status === "searching")}
+                  onClear={() => void actions.clearLogs()}
+                  className="h-full"
                 />
               </div>
-            )}
-
-            {tab === "settings" && (
-              <SettingsView
-                initialSection={settingsSection}
-                appearance={appearance}
-                isDark={isDark}
-                onUpdateAppearance={updateAppearance}
-                onResetAppearance={resetAppearance}
-                onChanged={() => void fetchOverview(false)}
-                onNotify={notify}
-              />
-            )}
-          </>
-        )}
-      </main>
-
-      {/* Restrained Toast */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={cn(
-            "fixed bottom-4 right-4 z-50 rounded-md border px-3.5 py-2 font-mono text-xs shadow-lg",
-            toast.tone === "error"
-              ? "border-destructive/45 bg-card text-destructive"
-              : toast.tone === "success"
-                ? "border-success/40 bg-card text-success"
-                : "border-border-strong bg-card-elevated text-foreground"
+            </section>
           )}
-        >
-          {toast.text}
         </div>
-      )}
+      </div>
+
+      <StatusBar
+        overview={overview}
+        live={live}
+        consoleOpen={consoleOpen}
+        onToggleConsole={toggleConsole}
+        onCancelJob={() => void actions.cancelJob()}
+        onCancelAllocate={() => void actions.cancelAllocate()}
+        onOpenMachines={() => navigate("machines")}
+      />
+
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} />
+      <StreamDrawer stream={stream} onClose={() => setStreamId(null)} />
+      <Toaster toasts={dash.toasts} onDismiss={dash.dismissToast} />
     </div>
   );
 }
