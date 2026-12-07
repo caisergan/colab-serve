@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertTriangle, Check, Copy, Play, RotateCcw, Save, Star, Terminal } from "lucide-react";
+import { AlertTriangle, Bug, Check, Copy, Feather, Gem, Image as ImageIcon, Play, RotateCcw, Save, ScrollText, Star, Terminal, User, Users, Zap } from "lucide-react";
 import type { Dashboard } from "@/hooks/useDashboard";
 import type { ModelFamily, SettingsResponse } from "@/types";
 import { api } from "@/lib/api";
@@ -10,6 +10,7 @@ import {
   PRESET_SCHEMA,
   type PresetField,
 } from "@/lib/presets";
+import { RECIPES, recipeValues, type Recipe, type RecipeIcon } from "@/lib/recipes";
 import { cn } from "@/lib/utils";
 import { Button, Select, Switch } from "@/components/ui/primitives";
 import { Panel, Segmented, StatusDot, Surface } from "@/components/ui/kit";
@@ -81,6 +82,12 @@ export function ModelsPage({
   const dirty = fields.some((f) => isFieldModified(draft, savedMerged, f.key));
   const overrides = fields.filter((f) => isFieldModified(draft, defaults, f.key)).length;
   const cli = buildCliPreview(model.id, draft, defaults);
+  const recipes = RECIPES[model.id];
+  const matches = (r: Recipe, values: Record<string, unknown>) => {
+    const target = recipeValues(r, defaults);
+    return fields.every((f) => !isFieldModified(values, target, f.key));
+  };
+  const activeRecipe = recipes.find((r) => matches(r, draft)) ?? null;
 
   const setField = (key: string, value: unknown) =>
     setDrafts((p) => ({ ...p, [model.id]: { ...(p[model.id] ?? defaults), [key]: value } }));
@@ -215,10 +222,38 @@ export function ModelsPage({
           )}
         </div>
 
+        {/* Quick presets */}
+        <div className="px-5 pt-6">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h3 className="text-[13px] font-medium text-foreground">Quick presets</h3>
+              <p className="text-[11.5px] text-muted-foreground">Pick a starting point for your workload, then fine-tune below and save.</p>
+            </div>
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {activeRecipe ? (
+                <>matches <span className="text-foreground">{activeRecipe.name}</span></>
+              ) : (
+                "custom"
+              )}
+            </span>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
+            {recipes.map((r) => (
+              <RecipeCard
+                key={r.id}
+                recipe={r}
+                active={activeRecipe?.id === r.id}
+                saved={matches(r, savedMerged)}
+                onApply={() => setDrafts((p) => ({ ...p, [model.id]: recipeValues(r, defaults) }))}
+              />
+            ))}
+          </div>
+        </div>
+
         {/* Preset editor */}
         <div className="flex items-center justify-between px-5 pt-6 pb-1">
           <div>
-            <h3 className="text-[13px] font-medium text-foreground">Launch preset</h3>
+            <h3 className="text-[13px] font-medium text-foreground">Fine-tune</h3>
             <p className="text-[11.5px] text-muted-foreground">
               Applied automatically by <code className="font-mono">./start.sh {model.id}</code> and the Launch button.
             </p>
@@ -367,4 +402,70 @@ function coerce(field: PresetField, v: string): unknown {
   if (field.numeric) return Number(v);
   if (field.key === "hicache_gb") return v === "auto" ? "auto" : Number(v);
   return v;
+}
+
+const RECIPE_ICONS: Record<RecipeIcon, React.ComponentType<{ className?: string }>> = {
+  solo: User,
+  swarm: Users,
+  context: ScrollText,
+  quality: Gem,
+  lean: Feather,
+  vision: ImageIcon,
+  fast: Zap,
+  debug: Bug,
+};
+
+function RecipeCard({
+  recipe: r,
+  active,
+  saved,
+  onApply,
+}: {
+  recipe: Recipe;
+  active: boolean;
+  saved: boolean;
+  onApply: () => void;
+}) {
+  const Icon = RECIPE_ICONS[r.icon];
+  return (
+    <button
+      type="button"
+      onClick={onApply}
+      aria-pressed={active}
+      className={cn(
+        "group relative flex cursor-pointer flex-col rounded-lg border p-3 text-left transition-[border-color,background-color,transform] duration-150 active:scale-[0.99]",
+        active
+          ? "border-accent-brand/70 bg-accent-brand/[0.08] shadow-[0_0_0_1px_var(--accent-brand)]"
+          : "border-border bg-background/30 hover:border-border-strong hover:bg-muted/30"
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={cn(
+              "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
+              active ? "border-accent-brand/50 bg-accent-brand text-accent-brand-foreground" : "border-border bg-muted/60 text-muted-foreground group-hover:text-foreground"
+            )}
+          >
+            <Icon className="h-3.5 w-3.5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[13px] font-medium text-foreground">{r.name}</span>
+            <span className="block font-mono text-[10.5px] text-muted-foreground">{r.tag}</span>
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px]">
+          {r.recommended && !active && <span className="text-muted-foreground">recommended</span>}
+          {saved && <span className="text-success">saved</span>}
+          {active && (
+            <span className="inline-flex items-center gap-1 text-accent-brand">
+              <Check className="h-3 w-3" /> active
+            </span>
+          )}
+        </span>
+      </div>
+      <p className="mt-2 text-[12px] leading-snug text-muted-foreground">{r.description}</p>
+      <div className="mt-auto pt-2.5 font-mono text-[11px] text-foreground/85">{r.expect}</div>
+    </button>
+  );
 }

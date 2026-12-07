@@ -9,6 +9,9 @@
         try {
           var raw = localStorage.getItem("colab-serve-appearance");
           var cfg = raw ? JSON.parse(raw) : {};
+          var q = new URLSearchParams(location.search);
+          if (q.get("theme")) cfg.palette = q.get("theme");
+          if (q.get("mode")) cfg.mode = q.get("mode");
           var mode = cfg.mode || "dark";
           var isDark =
             mode === "dark" ||
@@ -30,8 +33,8 @@
       href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="/assets/index-0TkJM5yc.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DMNjOA92.css">
+    <script type="module" crossorigin src="/assets/index-BC7I9xWO.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-HycH_txH.css">
   </head>
   <body class="bg-background text-foreground antialiased">
     <div id="root"></div>
