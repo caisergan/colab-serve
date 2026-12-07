@@ -8,17 +8,22 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+CONFIG_FILE="${COLAB_SERVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/colab-serve/settings.json}"
+
 SESSION="colab-g4"
+SESSION_EXPLICIT="0"
 LOCAL_PORT="18100"
+PORT_EXPLICIT="0"
 MODE="fg"
+MODE_EXPLICIT="0"
 BENCH_ON="0"
 BENCH_CONCUR="0"
 POS_IDX=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --bg) MODE="--bg"; shift ;;
-    fg) MODE="fg"; shift ;;
+    --bg) MODE="--bg"; MODE_EXPLICIT="1"; shift ;;
+    fg|--fg) MODE="fg"; MODE_EXPLICIT="1"; shift ;;
     --bench) BENCH_ON="1"; shift ;;
     --bench-concur)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
@@ -32,11 +37,11 @@ while [ $# -gt 0 ]; do
       ;;
     --session|-s)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
-      SESSION="$2"; shift 2
+      SESSION="$2"; SESSION_EXPLICIT="1"; shift 2
       ;;
     --port|-p)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
-      LOCAL_PORT="$2"; shift 2
+      LOCAL_PORT="$2"; PORT_EXPLICIT="1"; shift 2
       ;;
     -h|--help)
       sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; p; }' "$0"
@@ -44,9 +49,9 @@ while [ $# -gt 0 ]; do
       ;;
     *)
       if [ "$POS_IDX" -eq 0 ]; then
-        SESSION="$1"
+        SESSION="$1"; SESSION_EXPLICIT="1"
       elif [ "$POS_IDX" -eq 1 ]; then
-        LOCAL_PORT="$1"
+        LOCAL_PORT="$1"; PORT_EXPLICIT="1"
       else
         echo "Unknown arg: $1" >&2
         exit 1
@@ -56,6 +61,38 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+# Inherit saved global session/port/tunnel_mode when invoked standalone without explicit args
+if [ -f "$CONFIG_FILE" ] && command -v python3 >/dev/null 2>&1; then
+  if [ "$SESSION_EXPLICIT" = "0" ] || [ "$PORT_EXPLICIT" = "0" ] || [ "$MODE_EXPLICIT" = "0" ]; then
+    _cfg_kv="$(python3 - "$CONFIG_FILE" <<'PY' 2>/dev/null || true
+import json, re, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        g = (json.load(fh) or {}).get("global") or {}
+    if isinstance(g, dict):
+        s = g.get("session")
+        if isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", s):
+            print(f"session={s}")
+        p = g.get("port")
+        if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535:
+            print(f"port={p}")
+        tm = g.get("tunnel_mode")
+        if tm in ("fg", "bg", "--bg"):
+            print("mode=--bg" if tm in ("bg", "--bg") else "mode=fg")
+except Exception:
+    pass
+PY
+)"
+    while IFS='=' read -r _k _v; do
+      case "$_k" in
+        session) [ "$SESSION_EXPLICIT" = "0" ] && SESSION="$_v" ;;
+        port)    [ "$PORT_EXPLICIT" = "0" ] && LOCAL_PORT="$_v" ;;
+        mode)    [ "$MODE_EXPLICIT" = "0" ] && MODE="$_v" ;;
+      esac
+    done <<< "$_cfg_kv"
+  fi
+fi
 
 # Raise macOS default 256 soft file-descriptor limit so 8-32+ concurrent pi SSE streams never hit EMFILE
 ulimit -n 4096 2>/dev/null || ulimit -n 2048 2>/dev/null || true
