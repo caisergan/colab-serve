@@ -1458,10 +1458,19 @@ def extract_prompt_title(req_json: Dict[str, Any]) -> str:
 
 
 class TapProxyState:
-    def __init__(self, tap_port: int, upstream_port: int, mode: str) -> None:
+    def __init__(
+        self,
+        tap_port: int,
+        upstream_port: int,
+        mode: str,
+        web_port: int = 18101,
+        state_file: Optional[Path] = None,
+    ) -> None:
         self.tap_port = tap_port
         self.upstream_port = upstream_port
         self.mode = mode  # "primary" (bound on LOCAL_PORT -> upstream) | "secondary" (attached)
+        self.web_port = web_port
+        self.state_file = state_file
         self.server: Optional[http.server.ThreadingHTTPServer] = None
 
 
@@ -1488,6 +1497,27 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
         def _handle(self) -> None:
             method = self.command
             path = self.path
+            if method == "GET" and path.split("?", 1)[0] == "/_colab_serve_tap":
+                payload = json.dumps(
+                    {
+                        "colab_serve_tap": True,
+                        "mode": state.mode,
+                        "tap_port": state.tap_port,
+                        "upstream_port": state.upstream_port,
+                        "web_port": state.web_port,
+                        "pid": os.getpid(),
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                self.wfile.write(payload)
+                return
+
             req_len = int(self.headers.get("Content-Length", "0") or "0")
             body = self.rfile.read(req_len) if req_len > 0 else b""
 
@@ -2167,11 +2197,35 @@ class DashboardApp:
         """Start transparent tap proxy on api_port if free, else attach on api_port+2."""
         if not is_port_open(self.api_port):
             upstream = self.api_port + 90
-            state = TapProxyState(tap_port=self.api_port, upstream_port=upstream, mode="primary")
+            state_file = Path(f"/tmp/colab-dashboard-tap-{self.api_port}.json")
+            state = TapProxyState(
+                tap_port=self.api_port,
+                upstream_port=upstream,
+                mode="primary",
+                web_port=self.web_port,
+                state_file=state_file,
+            )
             try:
                 srv = ReusableThreadingHTTPServer(("127.0.0.1", self.api_port), make_tap_proxy_handler(state, self.tracker))
                 state.server = srv
                 self.tap_state = state
+                try:
+                    state_file.write_text(
+                        json.dumps(
+                            {
+                                "colab_serve_tap": True,
+                                "mode": "primary",
+                                "tap_port": self.api_port,
+                                "upstream_port": upstream,
+                                "web_port": self.web_port,
+                                "pid": os.getpid(),
+                            }
+                        )
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    pass
                 threading.Thread(target=srv.serve_forever, daemon=True).start()
                 self.logs.append(
                     f"Tap proxy listening on 127.0.0.1:{self.api_port} -> upstream 127.0.0.1:{upstream} (all client streams captured live)",
@@ -2185,7 +2239,12 @@ class DashboardApp:
         # Existing tunnel already owns api_port: attach read-only + bind secondary tap proxy on api_port + 2
         sec_port = self.api_port + 2
         if not is_port_open(sec_port):
-            state = TapProxyState(tap_port=sec_port, upstream_port=self.api_port, mode="secondary")
+            state = TapProxyState(
+                tap_port=sec_port,
+                upstream_port=self.api_port,
+                mode="secondary",
+                web_port=self.web_port,
+            )
             try:
                 srv = ReusableThreadingHTTPServer(("127.0.0.1", sec_port), make_tap_proxy_handler(state, self.tracker))
                 state.server = srv
@@ -2199,7 +2258,12 @@ class DashboardApp:
                 return
             except OSError:
                 pass
-        self.tap_state = TapProxyState(tap_port=self.api_port, upstream_port=self.api_port, mode="direct")
+        self.tap_state = TapProxyState(
+            tap_port=self.api_port,
+            upstream_port=self.api_port,
+            mode="direct",
+            web_port=self.web_port,
+        )
 
     def effective_upstream_port(self) -> int:
         if self.tap_state:
@@ -2276,8 +2340,7 @@ class DashboardApp:
         if family not in ("qwen4-nvfp4", "qwen4", "glm53", "ds41"):
             raise ValueError(f"Unsupported model: {family}")
 
-        tunnel_port = self.effective_tunnel_target_port()
-        cmd = [str(SCRIPT_DIR / "start.sh"), family, "--bg", "--port", str(tunnel_port)]
+        cmd = [str(SCRIPT_DIR / "start.sh"), family, "--bg", "--port", str(self.api_port)]
 
         if body.get("dry_run"):
             cmd.append("--dry-run")
@@ -2345,6 +2408,15 @@ class DashboardApp:
     def shutdown(self) -> None:
         self._stop_event.set()
         self.allocator.cancel()
+        if self.tap_state and self.tap_state.state_file:
+            try:
+                sf = self.tap_state.state_file
+                if sf.exists():
+                    info = json.loads(sf.read_text(encoding="utf-8"))
+                    if info.get("pid") == os.getpid():
+                        sf.unlink()
+            except Exception:
+                pass
         if self.tap_state and self.tap_state.server:
             try:
                 self.tap_state.server.shutdown()
@@ -2550,7 +2622,7 @@ def make_dashboard_handler(app: DashboardApp):
                     sess = str(body.get("session") or eff_g["session"])
                     if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", sess):
                         raise ValueError("Invalid session name")
-                    t_port = str(app.effective_tunnel_target_port())
+                    t_port = str(app.api_port)
                     cmd = [str(SCRIPT_DIR / "stop.sh"), sess, t_port]
                     job = app.logs.start_job(
                         name=f"stop:{sess}",
@@ -2566,7 +2638,7 @@ def make_dashboard_handler(app: DashboardApp):
                     sess = str(body.get("session") or eff_g["session"])
                     if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", sess):
                         raise ValueError("Invalid session name")
-                    t_port = str(app.effective_tunnel_target_port())
+                    t_port = str(app.api_port)
                     cmd = [str(SCRIPT_DIR / "tunnel.sh"), sess, t_port, "--bg"]
                     job = app.logs.start_job(
                         name=f"tunnel:{sess}",

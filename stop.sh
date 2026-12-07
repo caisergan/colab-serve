@@ -83,8 +83,13 @@ fi
 
 PIDFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.pid"
 SSHPIDFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.ssh.pid"
+BINDPORTFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.bindport"
 METAFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.env"
 CTRL_SOCK="/tmp/colab-ssh-${SESSION}.sock"
+BIND_PORT=""
+if [ -f "$BINDPORTFILE" ]; then
+  BIND_PORT="$(cat "$BINDPORTFILE" 2>/dev/null || true)"
+fi
 
 if [ -f "$PIDFILE" ]; then
   PID="$(cat "$PIDFILE" 2>/dev/null || true)"
@@ -106,10 +111,13 @@ if [ -f "$SSHPIDFILE" ]; then
   fi
   rm -f "$SSHPIDFILE"
 fi
-rm -f "$METAFILE" "$CTRL_SOCK"
+rm -f "$METAFILE" "$BINDPORTFILE" "$CTRL_SOCK"
 
-# Anchored fallback: kill only lingering ssh -L port-forwarders for this exact local port
+# Anchored fallback: kill only lingering ssh -L port-forwarders for this exact local port (or tap-redirected bind port)
 pkill -f -- "ssh .*-L (127\.0\.0\.1:)?${LOCAL_PORT}:127\.0\.0\.1:" 2>/dev/null || true
+if [ -n "$BIND_PORT" ] && [[ "$BIND_PORT" =~ ^[0-9]+$ ]] && [ "$BIND_PORT" != "$LOCAL_PORT" ]; then
+  pkill -f -- "ssh .*-L (127\.0\.0\.1:)?${BIND_PORT}:127\.0\.0\.1:" 2>/dev/null || true
+fi
 
 if ! command -v "$COLAB_BIN" >/dev/null 2>&1 && [ ! -x "$COLAB_BIN" ]; then
   echo "[stop] Warning: colab CLI not found at '$COLAB_BIN'; local tunnel cleaned up only." >&2

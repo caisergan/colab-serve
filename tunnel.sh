@@ -110,9 +110,13 @@ else
 fi
 PIDFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.pid"
 SSHPIDFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.ssh.pid"
+BINDPORTFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.bindport"
 LOGFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.log"
 METAFILE="/tmp/colab-tunnel-${SESSION}-${LOCAL_PORT}.env"
 CTRL_SOCK="/tmp/colab-ssh-${SESSION}.sock"
+TUNNEL_BIND_PORT="$LOCAL_PORT"
+TAP_WEB_PORT=""
+TAP_ANNOUNCED="0"
 
 if [ -f "$METAFILE" ]; then
   # Preserve explicit env overrides from caller if already set
@@ -185,6 +189,102 @@ probe_models() {
   if [ "$http_code" = "200" ]; then
     MODELS_JSON="${resp%$'\n'*}"
     return 0
+  fi
+  return 1
+}
+
+detect_dashboard_tap_proxy() {
+  local detected="" up_port="" web_port=""
+  if command -v python3 >/dev/null 2>&1; then
+    detected="$(python3 - "$LOCAL_PORT" <<'PY' 2>/dev/null || true
+import json, os, sys, urllib.request
+from pathlib import Path
+
+api_port = int(sys.argv[1])
+
+def emit(mode, tap, up, web):
+    if mode == "primary" and tap == api_port and isinstance(up, int) and 1 <= up <= 65535 and up != api_port:
+        print(f"{up} {web or ''}".strip())
+        sys.exit(0)
+
+# 1. State file written by dashboard/server.py
+sf = Path(f"/tmp/colab-dashboard-tap-{api_port}.json")
+if sf.exists():
+    try:
+        d = json.loads(sf.read_text(encoding="utf-8"))
+        pid = int(d.get("pid") or 0)
+        if pid > 0:
+            os.kill(pid, 0)
+            emit(d.get("mode"), d.get("tap_port"), d.get("upstream_port"), d.get("web_port"))
+    except Exception:
+        pass
+
+# 2. Direct probe on tap port (works with any --web-port)
+try:
+    with urllib.request.urlopen(f"http://127.0.0.1:{api_port}/_colab_serve_tap", timeout=0.45) as r:
+        if r.status == 200:
+            d = json.loads(r.read().decode("utf-8", errors="replace"))
+            if isinstance(d, dict) and d.get("colab_serve_tap"):
+                emit(d.get("mode"), d.get("tap_port"), d.get("upstream_port"), d.get("web_port"))
+except Exception:
+    pass
+
+# 3. Fallback probe on default dashboard web port (api_port + 1)
+if api_port < 65535:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{api_port + 1}/api/health", timeout=0.45) as r:
+            if r.status == 200:
+                d = json.loads(r.read().decode("utf-8", errors="replace"))
+                p = d.get("proxy") if isinstance(d, dict) else None
+                if isinstance(p, dict):
+                    emit(p.get("mode"), p.get("tap_port"), p.get("upstream_port"), d.get("web_port"))
+    except Exception:
+        pass
+PY
+)"
+  fi
+
+  if [ -n "$detected" ]; then
+    read -r up_port web_port <<<"$detected"
+    if [[ "$up_port" =~ ^[0-9]+$ ]] && [ "$up_port" != "$LOCAL_PORT" ]; then
+      TUNNEL_BIND_PORT="$up_port"
+      TAP_WEB_PORT="$web_port"
+      echo "$TUNNEL_BIND_PORT" > "$BINDPORTFILE"
+      if [ "$TAP_ANNOUNCED" != "$TUNNEL_BIND_PORT" ]; then
+        TAP_ANNOUNCED="$TUNNEL_BIND_PORT"
+        if [ -n "$TAP_WEB_PORT" ]; then
+          printf '%s[tunnel]%s Detected colab-serve Web Dashboard tap proxy on :%s -> binding SSH on :%s (clients use :%s, dashboard http://127.0.0.1:%s)\n' \
+            "$C_CYAN" "$C_RESET" "$LOCAL_PORT" "$TUNNEL_BIND_PORT" "$LOCAL_PORT" "$TAP_WEB_PORT"
+        else
+          printf '%s[tunnel]%s Detected colab-serve Web Dashboard tap proxy on :%s -> binding SSH on :%s (clients still use :%s)\n' \
+            "$C_CYAN" "$C_RESET" "$LOCAL_PORT" "$TUNNEL_BIND_PORT" "$LOCAL_PORT"
+        fi
+      fi
+      return 0
+    fi
+  fi
+
+  TUNNEL_BIND_PORT="$LOCAL_PORT"
+  TAP_WEB_PORT=""
+  rm -f "$BINDPORTFILE" 2>/dev/null || true
+  return 1
+}
+
+is_local_port_in_use() {
+  local port="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$port" <<'PY' 2>/dev/null
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    s.bind(("127.0.0.1", int(sys.argv[1])))
+    sys.exit(1)
+except OSError:
+    sys.exit(0)
+finally:
+    s.close()
+PY
+    return $?
   fi
   return 1
 }
@@ -524,27 +624,46 @@ cleanup() {
     kill "$SSH_PID" 2>/dev/null || true
     wait "$SSH_PID" 2>/dev/null || true
   fi
-  rm -f "$PIDFILE" "$SSHPIDFILE" "$CTRL_SOCK"
+  rm -f "$PIDFILE" "$SSHPIDFILE" "$BINDPORTFILE" "$CTRL_SOCK"
   exit 0
 }
 
 run_loop() {
   local printed_summary=0
   local ran_bench=0
-  local wait_label rc
+  local wait_label rc mode_note
   trap cleanup INT TERM
   while true; do
+    detect_dashboard_tap_proxy || true
+
+    if is_local_port_in_use "$TUNNEL_BIND_PORT"; then
+      clear_line
+      printf '%s[tunnel]%s Error: 127.0.0.1:%s is already in use by another process.\n' \
+        "$C_YELLOW" "$C_RESET" "$TUNNEL_BIND_PORT" >&2
+      if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"$TUNNEL_BIND_PORT" -sTCP:LISTEN 2>/dev/null | sed 's/^/  /' >&2 || true
+      fi
+      printf '  Stop the conflicting process or run with a different port (e.g. --port %s).\n' \
+        "$((LOCAL_PORT + 10))" >&2
+      rm -f "$SSHPIDFILE" "$BINDPORTFILE" "$CTRL_SOCK"
+      exit 1
+    fi
+
     if [ "$printed_summary" -eq 0 ] && [ "${TUNNEL_QUIET_SUMMARY:-0}" != "1" ]; then
-      wait_label="Opening SSH tunnel to 127.0.0.1:${LOCAL_PORT}..."
+      if [ "$TUNNEL_BIND_PORT" != "$LOCAL_PORT" ]; then
+        wait_label="Opening SSH tunnel to 127.0.0.1:${LOCAL_PORT} (via dashboard tap :${TUNNEL_BIND_PORT})..."
+      else
+        wait_label="Opening SSH tunnel to 127.0.0.1:${LOCAL_PORT}..."
+      fi
     else
       wait_label=""
       printf '%s[tunnel]%s Connecting 127.0.0.1:%s -> Colab(%s):%s ...\n' \
-        "$C_CYAN" "$C_RESET" "$LOCAL_PORT" "$SESSION" "$REMOTE_PORT"
+        "$C_CYAN" "$C_RESET" "$TUNNEL_BIND_PORT" "$SESSION" "$REMOTE_PORT"
     fi
 
     rm -f "$CTRL_SOCK" 2>/dev/null || true
     ssh -N \
-      -L "127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT}" \
+      -L "127.0.0.1:${TUNNEL_BIND_PORT}:127.0.0.1:${REMOTE_PORT}" \
       -i "$KEY" \
       -o IdentitiesOnly=yes \
       -o "ProxyCommand=${COLAB_BIN} ssh --proxy-mode -s ${SESSION} -i ${KEY}" \
@@ -568,7 +687,12 @@ run_loop() {
     wait_for_tunnel "$SSH_PID" 60 "$wait_label" || rc=$?
     if [ "$rc" -eq 0 ]; then
       if [ "$printed_summary" -eq 0 ] && [ "${TUNNEL_QUIET_SUMMARY:-0}" != "1" ]; then
-        print_ready_summary "foreground (Ctrl+C to close tunnel; Colab VM stays running)"
+        if [ "$TUNNEL_BIND_PORT" != "$LOCAL_PORT" ]; then
+          mode_note="foreground via dashboard tap proxy (:${LOCAL_PORT} -> SSH :${TUNNEL_BIND_PORT}; Ctrl+C to close)"
+        else
+          mode_note="foreground (Ctrl+C to close tunnel; Colab VM stays running)"
+        fi
+        print_ready_summary "$mode_note"
         printed_summary=1
       elif [ "$printed_summary" -eq 1 ]; then
         printf '%s[tunnel]%s Reconnected at %s: http://127.0.0.1:%s/v1 %s(200 OK)%s\n' \
