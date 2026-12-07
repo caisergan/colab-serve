@@ -11,7 +11,7 @@ export function Surface({ className, children }: { className?: string; children:
   return (
     <div
       className={cn(
-        "grid gap-px overflow-hidden rounded-lg border border-border bg-card [&>*]:shadow-[0_0_0_1px_var(--border)]",
+        "grid gap-px overflow-clip rounded-lg border border-border bg-card [&>*]:shadow-[0_0_0_1px_var(--border)]",
         className
       )}
     >

@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 export function Toaster({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
   return (
-    <div className="pointer-events-none fixed right-4 bottom-10 z-[60] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed top-14 left-1/2 z-[60] flex w-[min(380px,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-2" aria-live="polite">
       {toasts.map((t) => {
         const Icon = t.tone === "success" ? CheckCircle2 : t.tone === "error" ? XCircle : Info;
         return (

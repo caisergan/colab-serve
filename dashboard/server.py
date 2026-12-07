@@ -436,7 +436,18 @@ class SettingsStore:
         if mode not in ("system", "dark", "light"):
             raise ValueError("mode must be system, dark, or light")
         palette = str(payload.get("palette", "obsidian"))
-        if palette not in ("obsidian", "graphite", "emerald", "catppuccin", "nordic", "caffeine"):
+        if palette not in (
+            "obsidian",
+            "graphite",
+            "midnight",
+            "tokyonight",
+            "catppuccin",
+            "rosepine",
+            "nordic",
+            "emerald",
+            "gruvbox",
+            "caffeine",
+        ):
             raise ValueError("Invalid palette")
         accent = str(payload.get("accent", "default"))
         if accent not in ("default", "amber", "emerald", "cobalt", "copper", "violet", "mono"):
@@ -1249,7 +1260,7 @@ class BurstRunner:
         custom_prompt: str = "",
         shared_prefix: bool = True,
     ) -> Dict[str, Any]:
-        streams = max(1, min(16, int(streams)))
+        streams = max(1, min(32, int(streams)))
         max_tokens = max(32, min(2048, int(max_tokens)))
         with self._lock:
             if self._running:

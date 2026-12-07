@@ -62,7 +62,7 @@ export function OverviewPage({
 
   const { server, streams, colab, allocator, job, proxy, effective_global, catalog } = overview;
   const searching = allocator.status === "searching";
-  const launching = Boolean(job?.running && job.name === "start.sh");
+  const launching = Boolean(job?.running && (job.name.startsWith("launch:") || job.name === "start.sh"));
   const hasVm = colab.sessions.length > 0;
   const rateActive = Boolean(colab.usage_rate && !/^0(\.0+)?\/hr$/i.test(colab.usage_rate.trim()));
   const defaultModel = catalog.find((m) => m.id === effective_global.default_model) ?? catalog[0];
@@ -499,7 +499,7 @@ export function OverviewPage({
                 <Radar className={cn("h-4 w-4 text-muted-foreground", searching && "animate-spin text-warning")} />
                 <span>
                   <span className="block text-[13px] text-foreground">{searching ? "Searching for GPU…" : "Allocate GPU machine"}</span>
-                  <span className="block font-mono text-[10.5px] text-muted-foreground">{effective_global.gpu_order.replace(" ", " → ")} · {effective_global.session}</span>
+                  <span className="block font-mono text-[10.5px] text-muted-foreground">{effective_global.gpu_order.trim().replace(/\s+/g, " → ")} · {effective_global.session}</span>
                 </span>
               </span>
               <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />

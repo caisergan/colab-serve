@@ -51,10 +51,11 @@ export function ThemePopover({
 
       <Popover.Portal>
         <Popover.Content
-          side="right"
-          align="start"
+          side="bottom"
+          align="end"
           sideOffset={8}
-          className="z-50 w-[312px] rounded-lg border border-border-strong bg-card p-3 shadow-xl outline-none"
+          collisionPadding={12}
+          className="z-50 w-[320px] rounded-lg border border-border-strong bg-card p-3 shadow-xl outline-none"
         >
           <div className="space-y-3">
             {/* 3-Way Mode Pill (Kibo UI inspired) */}

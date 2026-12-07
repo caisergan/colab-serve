@@ -181,7 +181,7 @@ export function StreamDrawer({ stream: s, onClose }: { stream: StreamItem | null
             </div>
             <div className="mt-1.5 flex gap-4 font-mono text-[10.5px] text-muted-foreground">
               <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-warning/70" /> prefill {ttftS != null ? `${ttftS.toFixed(2)}s` : "…"}</span>
-              <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-accent-brand" /> decode {ttftS != null ? `${(s.duration_s - ttftS).toFixed(2)}s` : "—"}</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-accent-brand" /> decode {ttftS != null ? `${Math.max(0, s.duration_s - ttftS).toFixed(2)}s` : "—"}</span>
             </div>
           </div>
 

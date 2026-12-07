@@ -174,7 +174,7 @@ export OPENAI_MODEL="${model}"`,
                     >
                       <span className={cn("absolute top-3 right-3 h-3 w-3 rounded-full border", active ? "border-accent-brand bg-accent-brand shadow-[inset_0_0_0_2px_var(--card)]" : "border-border-strong")} />
                       <div className="text-sm font-medium text-foreground">{g.name}</div>
-                      <div className="font-mono text-[10.5px] text-muted-foreground">{g.id === "auto" ? effective_global.gpu_order.replace(" ", " → ") : g.vram}</div>
+                      <div className="font-mono text-[10.5px] text-muted-foreground">{g.id === "auto" ? effective_global.gpu_order.trim().replace(/\s+/g, " → ") : g.vram}</div>
                       <div className="mt-2.5 font-mono text-[11px] tabular-nums text-foreground/85">
                         {g.rate ? `${g.rate} CU/h` : "—"}
                         {hours && <span className="text-muted-foreground"> · ≈{hours}h</span>}

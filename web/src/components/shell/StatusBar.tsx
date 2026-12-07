@@ -4,6 +4,14 @@ import type { OverviewResponse } from "@/types";
 import { cn, formatElapsed } from "@/lib/utils";
 import { Kbd, StatusDot } from "@/components/ui/kit";
 
+function StatusBarItem({ children, className, title }: { children: React.ReactNode; className?: string; title?: string }) {
+  return (
+    <span title={title} className={cn("inline-flex h-full items-center gap-1.5 px-2.5", className)}>
+      {children}
+    </span>
+  );
+}
+
 /** VS Code-style status bar: always-visible system state + running work. */
 export function StatusBar({
   overview,
@@ -27,34 +35,28 @@ export function StatusBar({
   const job = overview?.job;
   const alloc = overview?.allocator;
 
-  const Item = ({ children, className, title }: { children: React.ReactNode; className?: string; title?: string }) => (
-    <span title={title} className={cn("inline-flex h-full items-center gap-1.5 px-2.5", className)}>
-      {children}
-    </span>
-  );
-
   return (
     <footer className="flex h-7 shrink-0 items-stretch justify-between border-t border-border bg-sidebar font-mono text-[11px] text-muted-foreground">
       <div className="flex min-w-0 items-stretch divide-x divide-border/70 overflow-hidden">
-        <Item title="Server-sent events connection">
+        <StatusBarItem title="Server-sent events connection">
           <StatusDot tone={live ? "success" : "warning"} pulse={!live} />
           {live ? "live" : "reconnecting"}
-        </Item>
-        <Item title="Local OpenAI / Anthropic endpoint">
+        </StatusBarItem>
+        <StatusBarItem title="Local OpenAI / Anthropic endpoint">
           <StatusDot tone={server?.online ? "success" : "muted"} />
           127.0.0.1:{proxy?.client_port ?? 18100}
-        </Item>
+        </StatusBarItem>
         {proxy && (
-          <Item className="hidden lg:inline-flex" title="Live stream tap proxy">
+          <StatusBarItem className="hidden lg:inline-flex" title="Live stream tap proxy">
             {proxy.mode === "primary"
               ? `tap :${proxy.tap_port} → :${proxy.upstream_port}`
               : proxy.mode === "secondary"
                 ? `attached :${proxy.upstream_port} · tap :${proxy.tap_port}`
                 : `direct :${proxy.upstream_port}`}
-          </Item>
+          </StatusBarItem>
         )}
         {server?.online && server.model_id && (
-          <Item className="hidden xl:inline-flex text-foreground/80">{server.model_id}</Item>
+          <StatusBarItem className="hidden xl:inline-flex text-foreground/80">{server.model_id}</StatusBarItem>
         )}
       </div>
 

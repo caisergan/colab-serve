@@ -56,7 +56,7 @@ export function SettingsPage({
 
   React.useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, tab]);
 
   const saved = data ? { ...data.global_defaults, ...data.settings.global } : null;
   const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
@@ -114,7 +114,7 @@ export function SettingsPage({
           ))}
         </div>
         {data && (
-          <span className="pb-2.5 font-mono text-[11px] text-muted-foreground">
+          <span title={data.path} className="max-w-[300px] truncate pb-2.5 font-mono text-[11px] text-muted-foreground">
             {data.path}
             {data.error && <span className="text-warning"> · corrupt JSON ignored</span>}
           </span>

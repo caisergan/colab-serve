@@ -22,6 +22,38 @@ export const ROUTES: Record<RouteKey, { label: string; Icon: React.ComponentType
   settings: { label: "Settings", Icon: SlidersHorizontal, blurb: "Global defaults, appearance and raw settings.json" },
 };
 
+function SidebarNavButton({
+  id,
+  active,
+  pill,
+  onNavigate,
+}: {
+  id: RouteKey;
+  active: boolean;
+  pill?: React.ReactNode;
+  onNavigate: (r: RouteKey) => void;
+}) {
+  const { label, Icon } = ROUTES[id];
+  return (
+    <button
+      type="button"
+      onClick={() => onNavigate(id)}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "group relative flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 text-[13px] transition-colors duration-150",
+        active ? "bg-card-elevated text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+      )}
+    >
+      {active && <span className="absolute inset-y-1.5 -left-2 w-[2px] rounded-full bg-accent-brand" />}
+      <span className="flex items-center gap-2.5">
+        <Icon className={cn("h-4 w-4 shrink-0", active ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")} />
+        {label}
+      </span>
+      {pill}
+    </button>
+  );
+}
+
 export function Sidebar({
   route,
   onNavigate,
@@ -65,29 +97,6 @@ export function Sidebar({
     ) : undefined,
   };
 
-  const NavButton = ({ id }: { id: RouteKey }) => {
-    const { label, Icon } = ROUTES[id];
-    const active = route === id;
-    return (
-      <button
-        type="button"
-        onClick={() => onNavigate(id)}
-        aria-current={active ? "page" : undefined}
-        className={cn(
-          "group relative flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 text-[13px] transition-colors duration-150",
-          active ? "bg-card-elevated text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-        )}
-      >
-        {active && <span className="absolute inset-y-1.5 -left-2 w-[2px] rounded-full bg-accent-brand" />}
-        <span className="flex items-center gap-2.5">
-          <Icon className={cn("h-4 w-4 shrink-0", active ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")} />
-          {label}
-        </span>
-        {pills[id]}
-      </button>
-    );
-  };
-
   return (
     <aside className="hidden w-56 shrink-0 flex-col border-r border-border bg-sidebar md:flex">
       {/* Brand */}
@@ -114,15 +123,15 @@ export function Sidebar({
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
         <div className="space-y-0.5">
           <div className="px-2.5 pb-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Operate</div>
-          <NavButton id="overview" />
-          <NavButton id="streams" />
-          <NavButton id="machines" />
-          <NavButton id="models" />
+          {(["overview", "streams", "machines", "models"] as const).map((id) => (
+            <SidebarNavButton key={id} id={id} active={route === id} pill={pills[id]} onNavigate={onNavigate} />
+          ))}
         </div>
         <div className="space-y-0.5">
           <div className="px-2.5 pb-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">System</div>
-          <NavButton id="logs" />
-          <NavButton id="settings" />
+          {(["logs", "settings"] as const).map((id) => (
+            <SidebarNavButton key={id} id={id} active={route === id} pill={pills[id]} onNavigate={onNavigate} />
+          ))}
         </div>
       </nav>
 

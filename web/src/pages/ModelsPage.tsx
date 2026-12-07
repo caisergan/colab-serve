@@ -136,6 +136,7 @@ export function ModelsPage({
     <Surface className="lg:grid-cols-12">
       {/* ------------------------------ Model list ------------------------------ */}
       <Panel className="lg:col-span-4 xl:col-span-3">
+        <div className="lg:sticky lg:top-0">
         <div className="px-4 pt-3 pb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">Catalog</div>
         <div role="listbox" aria-label="Models" className="space-y-0.5 px-2 pb-2">
           {catalog.map((m) => {
@@ -167,6 +168,7 @@ export function ModelsPage({
               </button>
             );
           })}
+        </div>
         </div>
       </Panel>
 
@@ -284,7 +286,7 @@ export function ModelsPage({
         </div>
 
         {/* Sticky footer: CLI preview + actions */}
-        <div className="sticky bottom-0 mt-auto border-t border-border bg-card/95 px-5 py-3 backdrop-blur">
+        <div className="sticky -bottom-5 mt-auto border-t border-border bg-card/95 px-5 py-3 backdrop-blur">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
