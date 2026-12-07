@@ -1,13 +1,25 @@
 # `colab-serve` — One-Command Open-Weight LLM Launcher for Google Colab GPUs
 
-Run frontier open-weight LLMs on **Google Colab G4** (**NVIDIA RTX PRO 6000 Blackwell 96 GB**, 176 GiB RAM, 48 vCPU AMD EPYC Zen 5), **Colab H100** (80 GB HBM3), or **Colab A100**, tunneled straight to `http://127.0.0.1:18100` with both **OpenAI** (`/v1/chat/completions`) and **Anthropic** (`/v1/messages`) APIs.
+Run open-weight LLMs (Qwen4, GLM-5.3, DeepSeek-V4.1) on **Google Colab G4 (Blackwell 96 GB)**, **H100 (80 GB)**, or **A100**, tunneled directly to `http://127.0.0.1:18100` with both **OpenAI** (`/v1/chat/completions`) and **Anthropic** (`/v1/messages`) APIs.
 
-Built for **interactive solo coding** and **multi-agent coding swarms** (`pi`, Claude Code, Codex, OpenCode, OpenAI SDK) on **macOS** and **Linux**.
+Built for solo coding and multi-agent workflows (`pi`, Claude Code, Codex, OpenCode, OpenAI SDK) on **macOS** and **Linux**.
 
-Running `./start.sh` automatically:
-1. Shows your **Google Colab account email**, **Compute Unit balance** (with estimated remaining G4 / H100 hours), and any **active VMs**.
-2. Opens a clean **interactive model picker** — press **Enter twice** to launch the recommended G4 setup immediately, or answer `n` to customize quantization, context length, speculative decoding, KV cache, or GPU.
-3. Allocates or reuses a Colab VM, runs **parallel engine setup + `hf_xet` weight download**, starts a tuned server on remote `:8090`, and opens a low-latency multiplexed SSH tunnel (`Compression=no`, `IPQoS=throughput`, `ControlMaster`) to `http://127.0.0.1:18100`.
+---
+
+## Features
+
+- **Automatic GPU allocation retries**: smart backoff when busy, instant stop on auth/quota errors (`--no-wait` to disable)
+- **Multi-GPU auto-fallback (optional)**: with `--gpu auto`, rotates `G4 → H100` and adapts automatically to whichever GPU is assigned
+- **Live credit & VM check**: shows Colab account, CU balance, hours left, active VMs, and one-key account switch (`a`)
+- **No wasted credits**: local pre-flight checks before billing, `--dry-run` mode, and one-command `./stop.sh` teardown
+- **Fast setup & warm reuse**: parallel weight download + engine setup, and ~45s warm restarts on running VMs
+- **Auto-reconnecting SSH tunnel**: foreground or `--bg`, auto-reconnects on drops, keeps macOS awake, tuned for 8–32 agent streams
+- **Live VM shell without disconnects**: `./start.sh ssh` reuses the active tunnel so you avoid Colab's `HTTP 429` limit
+- **2-Enter interactive menu + full CLI**: press Enter twice for recommended defaults, or customize via prompts/flags
+- **Built-in speed benchmark**: live solo or concurrent (`--bench` / `--bench-concur N`) TTFT + `tok/s` test on startup
+- **High multi-agent cache hit rate**: lossless prefix caching, `cached_tokens` reporting, and opt-in host RAM KV cache (`--hicache`)
+- **macOS desktop alerts**: native sound notifications when a GPU is allocated, when the model is ready, or when allocation/provisioning fails (`--no-notify` to disable)
+- **Ready-to-use `pi` coding-agent kit**: pre-tuned model configs and a fast-compaction extension in [`extras/pi/`](./extras/pi/README.md)
 
 ---
 
