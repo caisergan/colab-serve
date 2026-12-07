@@ -1,0 +1,17 @@
+{
+  "modelThinkingLevels": {
+    "local/qwen4-35b-a3b-uncensored-nvfp4": "high",
+    "local/qwen4-35b-a3b-uncensored-q8_0": "high"
+  },
+  "compaction": {
+    "enabled": true,
+    "modelOverrides": {
+      "local/qwen4-35b-a3b-uncensored-nvfp4": {
+        "reserveTokens": 98304
+      },
+      "local/qwen4-35b-a3b-uncensored-q8_0": {
+        "reserveTokens": 98304
+      }
+    }
+  }
+}

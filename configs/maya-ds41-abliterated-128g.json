@@ -1,0 +1,29 @@
+{
+  "exe": "/content/project-maya/build/maya-ds4",
+  "cwd": "/content/project-maya",
+  "tokenizer": "/content/models/ds41-abliterated/maya-ds4/tokenizer",
+  "model": "deepseek-v4.1-flash-abliterated",
+  "model_name": "deepseek-v4.1-flash-abliterated",
+  "host": "127.0.0.1",
+  "port": 8090,
+  "max_context": 131072,
+  "gpu": [0],
+  "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0
+  },
+  "reasoning_effort": "high",
+  "args": [
+    "--pack", "/content/models/ds41-abliterated/maya-ds4",
+    "--max-context", "131072",
+    "--tp", "1",
+    "--threads", "on",
+    "--mmap-experts", "on",
+    "--reserve-mib", "512",
+    "--vision", "off"
+  ],
+  "env": {
+    "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+    "CUDA_VISIBLE_DEVICES": "0"
+  }
+}
