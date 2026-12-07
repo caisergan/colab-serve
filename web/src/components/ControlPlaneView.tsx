@@ -1,12 +1,17 @@
 import * as React from "react";
 import {
+  Bell,
+  BellOff,
   Cable,
   Cpu,
   ExternalLink,
+  Loader2,
   Play,
   Power,
+  Radar,
   RefreshCw,
   SlidersHorizontal,
+  Square,
   Terminal,
 } from "lucide-react";
 import type {
@@ -14,10 +19,17 @@ import type {
   OverviewResponse,
 } from "@/types";
 import { api } from "@/lib/api";
+import {
+  getBrowserNotifyState,
+  requestBrowserNotifyPermission,
+  type BrowserNotifyState,
+} from "@/lib/notify";
 import { cn, formatClock } from "@/lib/utils";
 import {
   Badge,
   Button,
+  Input,
+  Select,
   Tabs,
   TabsContent,
   TabsList,
@@ -44,11 +56,60 @@ export function ControlPlaneView({
 }: ControlPlaneViewProps) {
   const [confirmStopSession, setConfirmStopSession] = React.useState<string | null>(null);
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
+  const [allocGpu, setAllocGpu] = React.useState<string>("G4");
+  const [allocSession, setAllocSession] = React.useState<string>(
+    overview.effective_global.session || "colab-g4"
+  );
+  const [notifyPerm, setNotifyPerm] = React.useState<BrowserNotifyState>(() =>
+    getBrowserNotifyState()
+  );
 
-  const { colab, server, proxy, job, saved_models, catalog, effective_global } = overview;
+  const { colab, server, proxy, job, allocator, saved_models, catalog, effective_global } = overview;
   const isJobRunning = Boolean(job?.running);
+  const isSearchingMachine = allocator.status === "searching";
   const apiPort = proxy.client_port || effective_global.port || 18100;
   const activeModel = server.model_id || "qwen4-35b-a3b-uncensored-nvfp4";
+
+  const handleEnableBrowserAlerts = async () => {
+    const res = await requestBrowserNotifyPermission();
+    setNotifyPerm(res);
+    if (res === "granted") {
+      onNotify("Browser alerts enabled — you will be notified when a GPU machine is found", "success");
+    } else if (res === "denied") {
+      onNotify("Browser notifications are blocked in browser settings (macOS desktop alerts still work)", "info");
+    }
+  };
+
+  const handleAllocateMachine = async () => {
+    setBusyAction("allocate");
+    try {
+      if (notifyPerm === "default") {
+        const res = await requestBrowserNotifyPermission();
+        setNotifyPerm(res);
+      }
+      await api.allocateMachine({
+        gpu: allocGpu,
+        session: allocSession.trim() || effective_global.session || "colab-g4",
+        gpu_order: effective_global.gpu_order,
+        wait: effective_global.wait_for_gpu,
+        notify: effective_global.notify,
+      });
+      onNotify(`Searching for Colab ${allocGpu} machine...`, "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to start machine search", "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCancelAllocate = async () => {
+    try {
+      await api.cancelAllocate();
+      onNotify("Cancelling GPU machine search...", "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to cancel search", "error");
+    }
+  };
 
   const handleLaunch = async (family: ModelFamily, dryRun = false) => {
     setBusyAction(`${family}:${dryRun ? "dry" : "run"}`);
@@ -212,6 +273,118 @@ export OPENAI_MODEL="${activeModel}"`;
                 : "no active listener"}
             </div>
           </div>
+        </div>
+
+        {/* Allocate GPU Machine Bar */}
+        <div className="border-t border-border bg-card/70 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <Radar
+                className={cn(
+                  "h-4 w-4 shrink-0",
+                  isSearchingMachine ? "text-accent-brand animate-spin" : "text-accent-brand"
+                )}
+              />
+              <div>
+                <div className="text-xs font-semibold text-foreground">
+                  Allocate GPU Machine
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Search &amp; reserve a Colab runtime now (retries automatically when busy and alerts you when found).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                aria-label="Target GPU"
+                value={allocGpu}
+                disabled={isSearchingMachine}
+                onChange={(e) => setAllocGpu(e.target.value)}
+                className="h-7.5 w-52 font-mono text-[11px]"
+              >
+                <option value="G4">G4 96GB (~12.35 CU/h)</option>
+                <option value="H100">H100 80GB (~18.05 CU/h)</option>
+                <option value="auto">Auto ({effective_global.gpu_order})</option>
+                <option value="A100">A100 High-Mem</option>
+              </Select>
+
+              <Input
+                aria-label="Session name"
+                value={allocSession}
+                disabled={isSearchingMachine}
+                onChange={(e) => setAllocSession(e.target.value)}
+                placeholder="colab-g4"
+                className="h-7.5 w-28 font-mono text-[11px]"
+              />
+
+              {notifyPerm === "granted" ? (
+                <Badge variant="success" dot="success" className="h-7.5 px-2 text-[10px]">
+                  <Bell className="h-3 w-3" />
+                  Alerts On
+                </Badge>
+              ) : notifyPerm === "denied" ? (
+                <Badge
+                  variant="outline"
+                  className="h-7.5 px-2 text-[10px]"
+                  title="Browser notifications blocked; macOS desktop alerts remain active"
+                >
+                  <BellOff className="h-3 w-3" />
+                  Browser Blocked
+                </Badge>
+              ) : notifyPerm === "default" ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleEnableBrowserAlerts}
+                  title="Enable browser popup notification when a machine is found"
+                >
+                  <Bell className="h-3 w-3" />
+                  Enable Alerts
+                </Button>
+              ) : null}
+
+              {isSearchingMachine ? (
+                <Button size="sm" variant="destructive" onClick={handleCancelAllocate}>
+                  <Square className="h-3 w-3" />
+                  Cancel Search
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busyAction !== null || !colab.cli_available}
+                  onClick={handleAllocateMachine}
+                >
+                  {busyAction === "allocate" ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Radar className="h-3 w-3" />
+                  )}
+                  Allocate Machine
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {isSearchingMachine && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-accent-brand/35 bg-accent-brand/8 px-3 py-2 font-mono text-[11px]">
+              <div className="flex items-center gap-2 text-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-brand shrink-0" />
+                <span>
+                  Searching for <strong>{allocator.current_gpu || allocator.gpu_pref}</strong>{" "}
+                  ({allocator.session}) — {allocator.message}
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 tabular-nums text-muted-foreground">
+                <span>cycle #{allocator.cycle}</span>
+                {allocator.retry_in_s !== null && (
+                  <span className="text-accent-brand">retry in {allocator.retry_in_s}s</span>
+                )}
+                <span>{Math.floor(allocator.elapsed_s)}s elapsed</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Active VMs Row */}

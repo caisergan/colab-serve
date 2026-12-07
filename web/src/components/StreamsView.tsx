@@ -413,7 +413,7 @@ export function StreamsView({
           </div>
         </div>
       ) : (
-        <div className={cn("grid gap-3", gridColsClass)}>
+        <div data-stream-grid className={cn("grid gap-3", gridColsClass)}>
           {visibleStreams.map((stream) => (
             <StreamCard key={stream.id} stream={stream} dense={denseCards} />
           ))}

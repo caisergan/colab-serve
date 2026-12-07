@@ -147,6 +147,7 @@ export function StreamCard({ stream, dense = false }: StreamCardProps) {
       {/* Output Body */}
       <div
         ref={bodyRef}
+        data-stream-body
         onScroll={handleScroll}
         className={cn(
           "flex-1 overflow-y-auto px-3 py-2.5 font-mono text-[11.5px] leading-[1.6] text-foreground/88",

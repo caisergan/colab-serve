@@ -1,17 +1,37 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-palette="obsidian" data-accent="default" data-density="comfortable" data-radius="default">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>colab-serve — GPU Control Plane &amp; Live Streams</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem("colab-serve-appearance");
+          var cfg = raw ? JSON.parse(raw) : {};
+          var mode = cfg.mode || "dark";
+          var isDark =
+            mode === "dark" ||
+            (mode === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var el = document.documentElement;
+          el.classList.toggle("dark", isDark);
+          el.dataset.palette = cfg.palette || "obsidian";
+          el.dataset.accent = cfg.accent || "default";
+          el.dataset.density = cfg.density || "comfortable";
+          el.dataset.radius = cfg.radius || "default";
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Spline+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="/assets/index-BhFLQyzw.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-BFsrBVIU.css">
+    <script type="module" crossorigin src="/assets/index-DUUWMk8M.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DX3KnUKT.css">
   </head>
   <body class="bg-background text-foreground antialiased selection:bg-accent-brand/25 selection:text-foreground">
     <div id="root"></div>

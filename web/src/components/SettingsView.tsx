@@ -1,5 +1,6 @@
 import * as React from "react";
 import { RotateCcw, Save, SlidersHorizontal } from "lucide-react";
+import type { AppearanceConfig } from "@/lib/theme";
 import type { GlobalSettings, ModelFamily, SettingsResponse } from "@/types";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -12,16 +13,22 @@ import {
   Switch,
 } from "@/components/ui/primitives";
 import { CodeBlock } from "@/components/ui/CodeBlock";
+import { AppearancePanel } from "@/components/AppearancePanel";
 
 interface SettingsViewProps {
-  initialSection?: "global" | ModelFamily | "raw";
+  initialSection?: "appearance" | "global" | ModelFamily | "raw";
+  appearance: AppearanceConfig;
+  isDark: boolean;
+  onUpdateAppearance: (patch: Partial<AppearanceConfig>) => void;
+  onResetAppearance: () => void;
   onChanged: () => void;
   onNotify: (msg: string, tone?: "info" | "success" | "error") => void;
 }
 
-type SectionKey = "global" | ModelFamily | "raw";
+type SectionKey = "appearance" | "global" | ModelFamily | "raw";
 
 const NAV_ITEMS: Array<{ id: SectionKey; label: string; group: "general" | "models" | "inspect" }> = [
+  { id: "appearance", label: "Appearance", group: "general" },
   { id: "global", label: "Global Defaults", group: "general" },
   { id: "qwen4-nvfp4", label: "qwen4-nvfp4", group: "models" },
   { id: "qwen4", label: "qwen4 (GGUF)", group: "models" },
@@ -53,7 +60,11 @@ function FieldRow({
 }
 
 export function SettingsView({
-  initialSection = "global",
+  initialSection = "appearance",
+  appearance,
+  isDark,
+  onUpdateAppearance,
+  onResetAppearance,
   onChanged,
   onNotify,
 }: SettingsViewProps) {
@@ -191,9 +202,11 @@ export function SettingsView({
                 {NAV_ITEMS.filter((n) => n.group === grp).map((item) => {
                   const active = section === item.id;
                   const isSaved =
-                    item.id === "global"
-                      ? hasGlobalSaved
-                      : item.id !== "raw" && Boolean(savedModels[item.id]);
+                    item.id === "appearance"
+                      ? Boolean(data.settings.ui && Object.keys(data.settings.ui).length > 0)
+                      : item.id === "global"
+                        ? hasGlobalSaved
+                        : item.id !== "raw" && Boolean(savedModels[item.id]);
                   return (
                     <button
                       key={item.id}
@@ -226,6 +239,15 @@ export function SettingsView({
 
         {/* Form Content Panel */}
         <div className="lg:col-span-9">
+          {section === "appearance" && (
+            <AppearancePanel
+              appearance={appearance}
+              isDark={isDark}
+              onUpdate={onUpdateAppearance}
+              onReset={onResetAppearance}
+            />
+          )}
+
           {section === "global" && (
             <div className="rounded-lg border border-border bg-card p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3">

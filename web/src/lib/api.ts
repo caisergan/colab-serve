@@ -1,4 +1,6 @@
+import type { AppearanceConfig } from "@/lib/theme";
 import type {
+  AllocatorState,
   GlobalSettings,
   LogEntry,
   ModelFamily,
@@ -28,18 +30,44 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  saveUiSettings: (payload: AppearanceConfig) =>
+    req<{ ok: boolean; settings: SettingsResponse["settings"] }>("/api/settings/ui", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   saveModelPreset: (family: ModelFamily, payload: Record<string, unknown>) =>
     req<{ ok: boolean; settings: SettingsResponse["settings"] }>(`/api/settings/models/${family}`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  resetSettings: (target: "all" | "global" | ModelFamily) =>
+  resetSettings: (target: "all" | "global" | "ui" | ModelFamily) =>
     req<{ ok: boolean; settings: SettingsResponse["settings"] }>("/api/settings/reset", {
       method: "POST",
       body: JSON.stringify({ target }),
     }),
   getLogs: () => req<{ logs: LogEntry[]; job: RunnerJob | null }>("/api/logs"),
   clearLogs: () => req<{ ok: boolean }>("/api/logs/clear", { method: "POST", body: "{}" }),
+  allocateMachine: (payload: {
+    gpu: string;
+    session?: string;
+    gpu_order?: string;
+    wait?: boolean;
+    notify?: boolean;
+  }) =>
+    req<{ ok: boolean; allocator: AllocatorState }>("/api/actions/allocate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelAllocate: () =>
+    req<{ ok: boolean; cancelled: boolean; allocator: AllocatorState }>(
+      "/api/actions/allocate/cancel",
+      { method: "POST", body: "{}" }
+    ),
+  dismissAllocate: () =>
+    req<{ ok: boolean; allocator: AllocatorState }>("/api/actions/allocate/dismiss", {
+      method: "POST",
+      body: "{}",
+    }),
   launchModel: (payload: Record<string, unknown>) =>
     req<{ ok: boolean; job: RunnerJob }>("/api/actions/launch", {
       method: "POST",

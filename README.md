@@ -17,7 +17,7 @@ Built for solo coding and multi-agent workflows (`pi`, Claude Code, Codex, OpenC
 - **Live VM shell without disconnects**: `./start.sh ssh` reuses the active tunnel so you avoid Colab's `HTTP 429` limit
 - **2-Enter interactive menu + full CLI**: press Enter twice for recommended defaults or saved presets, or customize via prompts/flags
 - **Settings & per-model presets**: save your own defaults globally and per model in `~/.config/colab-serve/settings.json` (`s` in menu or `./start.sh settings`)
-- **Web dashboard & live streams wall**: browser control plane (`./start.sh web` or `w` in menu) with real-time aggregate `tok/s` sparkline, per-stream output & collapsible reasoning cards, live console logs, and visual preset editor
+- **Web dashboard & live streams wall**: browser control plane (`./start.sh web` or `w` in menu) with real-time aggregate `tok/s` sparkline, per-stream output & collapsible reasoning cards, standalone GPU machine allocator with live retry search & desktop/browser notifications, multi-palette theming, live console logs, and visual preset editor
 - **Built-in speed benchmark**: live solo or concurrent (`--bench` / `--bench-concur N`) TTFT + `tok/s` test on startup
 - **High multi-agent cache hit rate**: lossless prefix caching, `cached_tokens` reporting, and opt-in host RAM KV cache (`--hicache`)
 - **macOS desktop alerts**: native sound notifications when a GPU is allocated, when the model is ready, or when allocation/provisioning fails (`--no-notify` to disable)
@@ -149,6 +149,8 @@ claude
 Press `w` in the `./start.sh` menu (or run `./start.sh web`) to open the local browser dashboard on `http://127.0.0.1:18101` (zero npm/pip install required — served by Python 3 stdlib from the prebuilt React + Tailwind + shadcn/ui bundle).
 
 - **Live Streams Wall:** Watch active `pi`, Claude Code, Codex, or OpenAI SDK streams in real time through the built-in zero-buffering tap proxy, or run 1–16 parallel burst streams directly from the UI — showing aggregate `tok/s` + sparkline, peak throughput, token count, cache hit %, per-stream `tok/s`, collapsible `Reasoning` disclosure, and 1-click Copy.
+- **GPU Machine Allocator & Notifications:** Search for and reserve a Colab GPU (`G4`, `H100`, `auto`, `A100`) directly from Control Plane with live retry cycle, countdown, and elapsed banner across all views — triggering both a native macOS desktop notification and a browser Web Notification + subtle chime as soon as a machine is allocated.
+- **Multi-Palette Theming:** Switch between `System`, `Dark`, and `Light` modes, 6 dual-mode OKLCH palettes (`Obsidian`, `Graphite`, `Emerald`, `Catppuccin`, `Nordic`, `Caffeine`), accent swatches, corner radius, and `Comfortable` / `Compact` density via the sidebar quick switcher or `Settings → Appearance` (synced to `~/.config/colab-serve/settings.json`).
 - **Control Plane, Logs & Visual Settings:** Check Colab Compute Units, launch/reconnect/stop VMs, follow live console logs with severity filters, copy dynamic client snippets, and edit `~/.config/colab-serve/settings.json` visually (synced 1:1 with `./start.sh settings`).
 
 ```bash
@@ -245,6 +247,9 @@ colab-serve/
 ├── start.sh                 # Unified interactive & CLI Colab GPU launcher + SSH/tunnel/stop shortcuts
 ├── tunnel.sh                # Resilient ControlMaster SSH tunnel + live --bench smoke benchmark
 ├── stop.sh                  # Stops local tunnel & ends billable Colab VM session
+├── dashboard/
+│   └── server.py            # Stdlib Python 3 dashboard server, SSE tap proxy & GPU machine allocator
+├── web/                     # React + Tailwind v4 + shadcn/ui dashboard source & prebuilt dist/
 ├── extras/
 │   └── pi/                  # Ready-to-use pi harness configs & Qwen4 fast-compaction extension
 │       ├── README.md

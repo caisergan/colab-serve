@@ -1,3 +1,5 @@
+import type { AppearanceConfig } from "@/lib/theme";
+
 export type ModelFamily = "qwen4-nvfp4" | "qwen4" | "glm53" | "ds41";
 
 export interface GlobalSettings {
@@ -33,6 +35,7 @@ export interface SettingsDocument {
   version: number;
   global: Partial<GlobalSettings>;
   models: Partial<Record<ModelFamily, Record<string, unknown>>>;
+  ui?: Partial<AppearanceConfig>;
 }
 
 export interface ColabSession {
@@ -87,6 +90,22 @@ export interface RunnerJob {
   finished_at: number | null;
   exit_code: number | null;
   elapsed_s: number;
+}
+
+export interface AllocatorState {
+  status: "idle" | "searching" | "found" | "error" | "cancelled";
+  session: string | null;
+  gpu_pref: string | null;
+  candidates: string[];
+  current_gpu: string | null;
+  allocated_gpu: string | null;
+  cycle: number;
+  retry_in_s: number | null;
+  message: string;
+  started_at: number | null;
+  finished_at: number | null;
+  elapsed_s: number;
+  error: string | null;
 }
 
 export interface StreamItem {
@@ -152,11 +171,13 @@ export interface OverviewResponse {
   server: ServerTelemetry;
   proxy: ProxyInfo;
   job: RunnerJob | null;
+  allocator: AllocatorState;
   burst_running: boolean;
   last_burst: BurstResult | null;
   settings_path: string;
   settings_error: string | null;
   effective_global: GlobalSettings;
+  ui?: Partial<AppearanceConfig>;
   saved_models: ModelFamily[];
   catalog: ModelCatalogItem[];
   streams: StreamsSnapshot;

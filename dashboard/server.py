@@ -22,7 +22,9 @@ import json
 import mimetypes
 import os
 import queue
+import random
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -219,7 +221,7 @@ class SettingsStore:
     def read_raw(self) -> Tuple[Dict[str, Any], Optional[str]]:
         with self._lock:
             if not self.path.exists():
-                return {"version": 1, "global": {}, "models": {}}, None
+                return {"version": 1, "global": {}, "models": {}, "ui": {}}, None
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
@@ -228,10 +230,11 @@ class SettingsStore:
                     "version": 1,
                     "global": raw.get("global") if isinstance(raw.get("global"), dict) else {},
                     "models": raw.get("models") if isinstance(raw.get("models"), dict) else {},
+                    "ui": raw.get("ui") if isinstance(raw.get("ui"), dict) else {},
                 }
                 return out, None
             except Exception as exc:
-                return {"version": 1, "global": {}, "models": {}}, str(exc)
+                return {"version": 1, "global": {}, "models": {}, "ui": {}}, str(exc)
 
     def _atomic_write(self, data: Dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -287,12 +290,13 @@ class SettingsStore:
         g["gpu_order"] = " ".join(toks)
 
         with self._lock:
-            data = {"version": 1, "global": {}, "models": {}}
+            data = {"version": 1, "global": {}, "models": {}, "ui": {}}
             if self.path.exists():
                 try:
                     loaded = json.loads(self.path.read_text(encoding="utf-8"))
                     if isinstance(loaded, dict):
                         data["models"] = loaded.get("models") if isinstance(loaded.get("models"), dict) else {}
+                        data["ui"] = loaded.get("ui") if isinstance(loaded.get("ui"), dict) else {}
                 except Exception:
                     pass
             data["global"] = g
@@ -413,7 +417,46 @@ class SettingsStore:
                 entry["parallel"] = p_int
 
         with self._lock:
-            data = {"version": 1, "global": {}, "models": {}}
+            data = {"version": 1, "global": {}, "models": {}, "ui": {}}
+            if self.path.exists():
+                try:
+                    loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        data["global"] = loaded.get("global") if isinstance(loaded.get("global"), dict) else {}
+                        data["models"] = loaded.get("models") if isinstance(loaded.get("models"), dict) else {}
+                        data["ui"] = loaded.get("ui") if isinstance(loaded.get("ui"), dict) else {}
+                except Exception:
+                    pass
+            data["models"][family] = entry
+            self._atomic_write(data)
+            return data
+
+    def save_ui(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        mode = str(payload.get("mode", "dark"))
+        if mode not in ("system", "dark", "light"):
+            raise ValueError("mode must be system, dark, or light")
+        palette = str(payload.get("palette", "obsidian"))
+        if palette not in ("obsidian", "graphite", "emerald", "catppuccin", "nordic", "caffeine"):
+            raise ValueError("Invalid palette")
+        accent = str(payload.get("accent", "default"))
+        if accent not in ("default", "amber", "emerald", "cobalt", "copper", "violet", "mono"):
+            raise ValueError("Invalid accent")
+        density = str(payload.get("density", "comfortable"))
+        if density not in ("comfortable", "compact"):
+            raise ValueError("Invalid density")
+        radius = str(payload.get("radius", "default"))
+        if radius not in ("sharp", "default", "soft"):
+            raise ValueError("Invalid radius")
+
+        ui_cfg = {
+            "mode": mode,
+            "palette": palette,
+            "accent": accent,
+            "density": density,
+            "radius": radius,
+        }
+        with self._lock:
+            data = {"version": 1, "global": {}, "models": {}, "ui": {}}
             if self.path.exists():
                 try:
                     loaded = json.loads(self.path.read_text(encoding="utf-8"))
@@ -422,44 +465,48 @@ class SettingsStore:
                         data["models"] = loaded.get("models") if isinstance(loaded.get("models"), dict) else {}
                 except Exception:
                     pass
-            data["models"][family] = entry
+            data["ui"] = ui_cfg
             self._atomic_write(data)
             return data
 
     def reset(self, target: str) -> Dict[str, Any]:
-        if target not in ("all", "global", "qwen4-nvfp4", "qwen4", "glm53", "ds41"):
+        if target not in ("all", "global", "ui", "qwen4-nvfp4", "qwen4", "glm53", "ds41"):
             raise ValueError(f"Unknown reset target: {target}")
         with self._lock:
             if target == "all":
                 if self.path.exists():
                     self.path.unlink()
-                return {"version": 1, "global": {}, "models": {}}
+                return {"version": 1, "global": {}, "models": {}, "ui": {}}
             if not self.path.exists():
-                return {"version": 1, "global": {}, "models": {}}
+                return {"version": 1, "global": {}, "models": {}, "ui": {}}
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(data, dict):
                     data = {}
             except Exception:
                 self.path.unlink()
-                return {"version": 1, "global": {}, "models": {}}
+                return {"version": 1, "global": {}, "models": {}, "ui": {}}
 
             if target == "global":
                 data["global"] = {}
+            elif target == "ui":
+                data["ui"] = {}
             elif isinstance(data.get("models"), dict):
                 data["models"].pop(target, None)
 
             has_g = isinstance(data.get("global"), dict) and len(data["global"]) > 0
             has_m = isinstance(data.get("models"), dict) and len(data["models"]) > 0
-            if not has_g and not has_m:
+            has_u = isinstance(data.get("ui"), dict) and len(data["ui"]) > 0
+            if not has_g and not has_m and not has_u:
                 self.path.unlink()
-                return {"version": 1, "global": {}, "models": {}}
+                return {"version": 1, "global": {}, "models": {}, "ui": {}}
             data["version"] = 1
             self._atomic_write(data)
             return {
                 "version": 1,
                 "global": data.get("global", {}),
                 "models": data.get("models", {}),
+                "ui": data.get("ui", {}),
             }
 
 
@@ -1693,6 +1740,412 @@ class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 
 # ---------------------------------------------------------------------------
+# Standalone GPU Machine Allocator (with backoff retry + desktop/SSE notify)
+# ---------------------------------------------------------------------------
+def notify_desktop(title: str, body: str, sound: str = "Glass", enabled: bool = True) -> None:
+    if not enabled or os.environ.get("COLAB_NOTIFY") == "0":
+        return
+    if sys.platform != "darwin":
+        return
+    sound_name = os.environ.get("COLAB_NOTIFY_SOUND") or sound
+    try:
+        tn = shutil.which("terminal-notifier")
+        if tn:
+            subprocess.Popen(
+                [tn, "-title", title, "-message", body, "-sound", sound_name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        osa = shutil.which("osascript")
+        if osa:
+            subprocess.Popen(
+                [
+                    osa,
+                    "-e",
+                    "on run argv",
+                    "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv) sound name (item 3 of argv)",
+                    "-e",
+                    "end run",
+                    "--",
+                    title,
+                    body,
+                    sound_name,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+    except Exception:
+        pass
+
+
+class MachineAllocator:
+    BASE_DELAYS = [10, 12, 15, 18, 22]
+
+    def __init__(
+        self,
+        colab: ColabInspector,
+        logs: LogAndJobManager,
+        hub: EventHub,
+    ) -> None:
+        self.colab = colab
+        self.logs = logs
+        self.hub = hub
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._active_proc: Optional[subprocess.Popen] = None
+        self._state: Dict[str, Any] = self._idle_state()
+
+    def _idle_state(self) -> Dict[str, Any]:
+        return {
+            "status": "idle",  # idle | searching | found | error | cancelled
+            "session": None,
+            "gpu_pref": None,
+            "candidates": [],
+            "current_gpu": None,
+            "allocated_gpu": None,
+            "cycle": 0,
+            "retry_in_s": None,
+            "message": "",
+            "started_at": None,
+            "finished_at": None,
+            "elapsed_s": 0.0,
+            "error": None,
+        }
+
+    def state(self) -> Dict[str, Any]:
+        with self._lock:
+            st = dict(self._state)
+            if st["status"] == "searching" and st["started_at"]:
+                st["elapsed_s"] = round(time.time() - st["started_at"], 1)
+            return st
+
+    def _emit(self, **updates: Any) -> Dict[str, Any]:
+        with self._lock:
+            self._state.update(updates)
+            if self._state["started_at"]:
+                end = self._state["finished_at"] or time.time()
+                self._state["elapsed_s"] = round(max(0.0, end - self._state["started_at"]), 1)
+            snap = dict(self._state)
+        self.hub.publish("allocate_state", snap)
+        return snap
+
+    def dismiss(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._state["status"] == "searching":
+                return dict(self._state)
+            self._state = self._idle_state()
+            snap = dict(self._state)
+        self.hub.publish("allocate_state", snap)
+        return snap
+
+    def cancel(self) -> bool:
+        with self._lock:
+            if self._state["status"] != "searching":
+                return False
+            self._cancel.set()
+            proc = self._active_proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        self.logs.append("Cancelling GPU machine search...", source="allocate", level="warning")
+        return True
+
+    def start(
+        self,
+        gpu_pref: str = "G4",
+        session: str = "colab-g4",
+        gpu_order: str = "G4 H100",
+        wait: bool = True,
+        notify: bool = True,
+    ) -> Dict[str, Any]:
+        if not self.colab.colab_bin:
+            raise RuntimeError("google-colab-cli not installed or not found on PATH")
+        sess = session.strip() or "colab-g4"
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", sess):
+            raise ValueError("Invalid session name")
+
+        gp_low = gpu_pref.strip().lower()
+        gmap = {"auto": "auto", "g4": "G4", "h100": "H100", "a100": "A100"}
+        if gp_low not in gmap:
+            raise ValueError("Invalid GPU target (expected: G4, H100, A100, or auto)")
+        norm_gpu = gmap[gp_low]
+
+        if norm_gpu == "auto":
+            candidates = [t.upper() for t in gpu_order.split() if t.upper() in ("G4", "H100", "A100")]
+            if not candidates:
+                candidates = ["G4", "H100"]
+        else:
+            candidates = [norm_gpu]
+
+        with self._lock:
+            if self._state["status"] == "searching":
+                raise RuntimeError(f"Already searching for a GPU machine ({self._state['session']})")
+            self._cancel.clear()
+            self._state = {
+                "status": "searching",
+                "session": sess,
+                "gpu_pref": norm_gpu,
+                "candidates": list(candidates),
+                "current_gpu": candidates[0],
+                "allocated_gpu": None,
+                "cycle": 1,
+                "retry_in_s": None,
+                "message": f"Checking active Colab sessions for '{sess}'...",
+                "started_at": time.time(),
+                "finished_at": None,
+                "elapsed_s": 0.0,
+                "error": None,
+            }
+            initial = dict(self._state)
+
+        self.logs.append(
+            f"Starting GPU machine search for session '{sess}' ({' -> '.join(candidates)})",
+            source="allocate",
+            level="info",
+        )
+        self.hub.publish("allocate_state", initial)
+
+        def _run_assign(target_gpu: str) -> Tuple[int, str]:
+            assert self.colab.colab_bin is not None
+            cmd = [self.colab.colab_bin, "new", "-s", sess, "--gpu", target_gpu]
+            if target_gpu == "A100":
+                cmd.append("--high-mem")
+            env = dict(os.environ)
+            env["COLAB_CLI_ASSIGN_RETRIES"] = "0"
+            env["COLAB_CLI_REQUEST_TIMEOUT"] = os.environ.get("COLAB_CLI_REQUEST_TIMEOUT", "35")
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=env,
+            )
+            with self._lock:
+                self._active_proc = proc
+            out_chunks: List[str] = []
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    out_chunks.append(line)
+                rc = proc.wait()
+                return rc, "".join(out_chunks)
+            finally:
+                with self._lock:
+                    if self._active_proc is proc:
+                        self._active_proc = None
+
+        def _worker() -> None:
+            try:
+                # 1. Reuse existing active session if already running
+                st_rc, st_out = self.colab._run_colab(["status", "-s", sess], timeout=12.0)
+                if st_rc == 0 and not re.search(r"not found|no active sessions|does not exist", st_out, re.I):
+                    hw_m = re.search(r"Hardware:\s*([A-Za-z0-9]+)", st_out)
+                    found_gpu = hw_m.group(1) if hw_m else candidates[0]
+                    self.logs.append(
+                        f"Session '{sess}' ({found_gpu}) is already active!",
+                        source="allocate",
+                        level="success",
+                    )
+                    notify_desktop(
+                        f"Colab {found_gpu} Ready",
+                        f"Session '{sess}' is already active and ready",
+                        "Glass",
+                        notify,
+                    )
+                    self.colab.fetch(force=True)
+                    self._emit(
+                        status="found",
+                        allocated_gpu=found_gpu,
+                        current_gpu=found_gpu,
+                        retry_in_s=None,
+                        finished_at=time.time(),
+                        message=f"Colab {found_gpu} session '{sess}' is already active and ready.",
+                    )
+                    return
+
+                active_cands = list(candidates)
+                cycle = 1
+                max_cap = int(os.environ.get("COLAB_WAIT_CAP", "25") or "25")
+                custom_base = os.environ.get("COLAB_RETRY_BASE", "")
+
+                while not self._cancel.is_set():
+                    next_cands: List[str] = []
+                    had_retryable = False
+
+                    for gpu in active_cands:
+                        if self._cancel.is_set():
+                            break
+                        self._emit(
+                            cycle=cycle,
+                            current_gpu=gpu,
+                            candidates=list(active_cands),
+                            retry_in_s=None,
+                            message=f"Requesting Colab {gpu} (cycle #{cycle})...",
+                        )
+                        self.logs.append(f"Requesting Colab {gpu} for '{sess}' (cycle #{cycle})...", source="allocate")
+                        rc, out = _run_assign(gpu)
+                        if self._cancel.is_set():
+                            break
+
+                        clean_err = re.sub(r"\s+", " ", out).strip()
+                        if rc == 0 and not re.search(
+                            r"Error:|Traceback|Service Unavailable|Allocation refused|Backend rejected",
+                            out,
+                            re.I,
+                        ):
+                            self.logs.append(
+                                f"Allocated Colab {gpu} session '{sess}' on cycle #{cycle}!",
+                                source="allocate",
+                                level="success",
+                            )
+                            notify_desktop(
+                                f"Colab {gpu} Machine Found",
+                                f"Session '{sess}' allocated on cycle #{cycle} — ready to launch a model",
+                                "Glass",
+                                notify,
+                            )
+                            self.colab.fetch(force=True)
+                            self._emit(
+                                status="found",
+                                allocated_gpu=gpu,
+                                current_gpu=gpu,
+                                cycle=cycle,
+                                retry_in_s=None,
+                                finished_at=time.time(),
+                                message=f"Allocated Colab {gpu} session '{sess}' (cycle #{cycle}). Ready to launch a model.",
+                            )
+                            return
+
+                        # Fatal auth/quota/rate-limit -> hard stop
+                        if re.search(
+                            r"TooManyAssignmentsError|Too Many Requests|Unauthorized|Forbidden|invalid_grant|token.*expired|HTTP[^0-9]*(401|403|429)",
+                            clean_err,
+                            re.I,
+                        ):
+                            err_msg = clean_err[:240] or "Colab rejected allocation (auth/quota/rate limit)"
+                            self.logs.append(f"Allocation rejected (hard stop): {err_msg}", source="allocate", level="error")
+                            notify_desktop("Colab Allocation Failed", f"{sess}: {err_msg[:90]}", "Basso", notify)
+                            self._emit(
+                                status="error",
+                                finished_at=time.time(),
+                                retry_in_s=None,
+                                error=err_msg,
+                                message="Allocation rejected by Colab (auth/quota/rate limit).",
+                            )
+                            return
+
+                        # Entitlement/unsupported GPU -> skip if others remain
+                        if re.search(
+                            r"Backend rejected|not entitled|no quota|insufficient|Allocation refused|precondition failed",
+                            clean_err,
+                            re.I,
+                        ):
+                            if len(active_cands) > 1:
+                                self.logs.append(f"{gpu} unentitled/rejected — skipping to next candidate", source="allocate", level="warning")
+                                continue
+                            err_msg = clean_err[:240] or f"{gpu} rejected by Colab"
+                            self.logs.append(f"Allocation failed for {gpu}: {err_msg}", source="allocate", level="error")
+                            notify_desktop("Colab Allocation Failed", f"{sess}: {gpu} rejected", "Basso", notify)
+                            self._emit(
+                                status="error",
+                                finished_at=time.time(),
+                                retry_in_s=None,
+                                error=err_msg,
+                                message=f"Colab rejected {gpu} allocation.",
+                            )
+                            return
+
+                        # Retryable capacity / timeout
+                        if wait and re.search(
+                            r"Service\s*Unavailable|503|502|504|ReadTimeout|timed out|Temporary|capacity|Resource\s*Exhausted",
+                            clean_err,
+                            re.I,
+                        ):
+                            had_retryable = True
+                            next_cands.append(gpu)
+                            self.logs.append(f"{gpu} busy (503/capacity) on cycle #{cycle}", source="allocate", level="warning")
+                            if len(active_cands) > 1:
+                                self._cancel.wait(1.5)
+                            continue
+
+                        err_msg = clean_err[:240] or f"Failed to allocate {gpu} (exit={rc})"
+                        self.logs.append(f"Allocation failed for {gpu}: {err_msg}", source="allocate", level="error")
+                        notify_desktop("Colab Allocation Failed", f"{sess}: failed to create {gpu}", "Basso", notify)
+                        self._emit(
+                            status="error",
+                            finished_at=time.time(),
+                            retry_in_s=None,
+                            error=err_msg,
+                            message=f"Failed to allocate {gpu}.",
+                        )
+                        return
+
+                    if self._cancel.is_set():
+                        break
+
+                    if not next_cands or not had_retryable:
+                        err_msg = "No eligible GPU candidates remaining."
+                        self.logs.append(err_msg, source="allocate", level="error")
+                        self._emit(
+                            status="error",
+                            finished_at=time.time(),
+                            retry_in_s=None,
+                            error=err_msg,
+                            message=err_msg,
+                        )
+                        return
+
+                    active_cands = next_cands
+                    if custom_base.isdigit():
+                        delay = int(custom_base)
+                    else:
+                        idx = min(cycle - 1, len(self.BASE_DELAYS) - 1)
+                        delay = self.BASE_DELAYS[idx]
+                        if delay >= 8:
+                            delay += random.randint(-2, 2)
+                    delay = max(3, min(max_cap, delay))
+
+                    cycle += 1
+                    lbl = "/".join(active_cands)
+                    for rem in range(delay, 0, -1):
+                        if self._cancel.is_set():
+                            break
+                        self._emit(
+                            cycle=cycle,
+                            candidates=list(active_cands),
+                            retry_in_s=rem,
+                            message=f"{lbl} busy — next check (#{cycle}) in {rem}s...",
+                        )
+                        if self._cancel.wait(1.0):
+                            break
+
+                if self._cancel.is_set():
+                    self.logs.append("GPU machine search cancelled.", source="allocate", level="warning")
+                    self._emit(
+                        status="cancelled",
+                        finished_at=time.time(),
+                        retry_in_s=None,
+                        message="Machine search cancelled.",
+                    )
+            except Exception as exc:
+                self.logs.append(f"Allocator error: {exc}", source="allocate", level="error")
+                self._emit(
+                    status="error",
+                    finished_at=time.time(),
+                    retry_in_s=None,
+                    error=str(exc),
+                    message=f"Allocator error: {exc}",
+                )
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return initial
+
+
+# ---------------------------------------------------------------------------
 # Main Dashboard Application State & HTTP Handler
 # ---------------------------------------------------------------------------
 class DashboardApp:
@@ -1702,6 +2155,7 @@ class DashboardApp:
         self.tracker = LiveStreamTracker(self.hub)
         self.logs = LogAndJobManager(self.hub)
         self.colab = ColabInspector(find_colab_bin())
+        self.allocator = MachineAllocator(self.colab, self.logs, self.hub)
         self.burst = BurstRunner(self.tracker, self.logs, self.hub)
         self.web_port = web_port
         self.api_port = api_port
@@ -1777,6 +2231,7 @@ class DashboardApp:
                         "server": tel,
                         "proxy": self.proxy_info(),
                         "job": self.logs.get_job(),
+                        "allocator": self.allocator.state(),
                         "burst_running": self.burst.is_running(),
                     },
                 )
@@ -1804,11 +2259,13 @@ class DashboardApp:
             "server": self._telemetry_cache,
             "proxy": self.proxy_info(),
             "job": self.logs.get_job(),
+            "allocator": self.allocator.state(),
             "burst_running": self.burst.is_running(),
             "last_burst": self.burst.last_result(),
             "settings_path": display_path(self.settings.path),
             "settings_error": err,
             "effective_global": eff_global,
+            "ui": raw_settings.get("ui", {}),
             "saved_models": sorted(raw_settings.get("models", {}).keys()),
             "catalog": MODEL_CATALOG,
             "streams": self.tracker.snapshot(tick_sparkline=False),
@@ -1887,6 +2344,7 @@ class DashboardApp:
 
     def shutdown(self) -> None:
         self._stop_event.set()
+        self.allocator.cancel()
         if self.tap_state and self.tap_state.server:
             try:
                 self.tap_state.server.shutdown()
@@ -2032,6 +2490,10 @@ def make_dashboard_handler(app: DashboardApp):
                     app.logs.append("Saved global defaults to settings.json", source="settings", level="success")
                     self._send_json({"ok": True, "settings": data})
                     return
+                if path == "/api/settings/ui":
+                    data = app.settings.save_ui(body)
+                    self._send_json({"ok": True, "settings": data})
+                    return
                 if path.startswith("/api/settings/models/"):
                     family = path.rsplit("/", 1)[-1]
                     data = app.settings.save_model(family, body)
@@ -2051,6 +2513,26 @@ def make_dashboard_handler(app: DashboardApp):
                     data = app.settings.reset(target)
                     app.logs.append(f"Reset settings target '{target}'", source="settings", level="info")
                     self._send_json({"ok": True, "settings": data})
+                    return
+                if path == "/api/actions/allocate":
+                    raw, _ = app.settings.read_raw()
+                    eff_g = {**GLOBAL_DEFAULTS, **raw.get("global", {})}
+                    st = app.allocator.start(
+                        gpu_pref=str(body.get("gpu") or "G4"),
+                        session=str(body.get("session") or eff_g["session"]),
+                        gpu_order=str(body.get("gpu_order") or eff_g["gpu_order"]),
+                        wait=bool(body.get("wait", eff_g["wait_for_gpu"])),
+                        notify=bool(body.get("notify", eff_g["notify"])),
+                    )
+                    self._send_json({"ok": True, "allocator": st})
+                    return
+                if path == "/api/actions/allocate/cancel":
+                    cancelled = app.allocator.cancel()
+                    self._send_json({"ok": True, "cancelled": cancelled, "allocator": app.allocator.state()})
+                    return
+                if path == "/api/actions/allocate/dismiss":
+                    st = app.allocator.dismiss()
+                    self._send_json({"ok": True, "allocator": st})
                     return
                 if path == "/api/actions/launch":
                     cmd = app.build_launch_cmd(body)
