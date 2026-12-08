@@ -9,6 +9,7 @@ import type {
   RunnerJob,
   ServerTelemetry,
   StreamsSnapshot,
+  UsageSnapshot,
 } from "@/types";
 import { api } from "@/lib/api";
 import { IS_MOCK, subscribeEvents } from "@/lib/events";
@@ -113,6 +114,10 @@ export function useDashboard() {
       streams_tick: (d) => {
         const snap = d as StreamsSnapshot;
         setOverview((p) => (p ? { ...p, streams: snap } : p));
+      },
+      usage_tick: (d) => {
+        const usage = d as UsageSnapshot;
+        setOverview((p) => (p ? { ...p, usage } : p));
       },
       telemetry_tick: (d) => {
         const m = d as {
@@ -251,6 +256,15 @@ export function useDashboard() {
         ),
       cancelBurst: () => run("cancel-burst", () => api.cancelBurst(), "Cancelling burst…"),
       clearStreams: () => run("clear-streams", () => api.clearStreams()),
+      resetUsage: (scope: "session" | "all") =>
+        run(
+          `reset-usage:${scope}`,
+          async () => {
+            const res = await api.resetUsage(scope);
+            setOverview((p) => (p ? { ...p, usage: res.usage } : p));
+          },
+          scope === "all" ? "Cleared all-time & session token stats" : "Cleared session token stats"
+        ),
       clearLogs: () => run("clear-logs", () => api.clearLogs()),
     }),
     [overview, run]

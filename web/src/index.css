@@ -18,6 +18,14 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-destructive: var(--destructive);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-token-in: var(--token-in);
+  --color-token-cached: var(--token-cached);
+  --color-token-out: var(--token-out);
 
   --radius-sm: var(--radius-sm-token);
   --radius-md: var(--radius-md-token);
@@ -62,6 +70,14 @@
   --success: oklch(0.520 0.140 152);
   --warning: oklch(0.620 0.150 65);
   --destructive: oklch(0.550 0.200 25);
+  --chart-1: oklch(0.530 0.170 255);
+  --chart-2: oklch(0.520 0.140 155);
+  --chart-3: oklch(0.600 0.150 65);
+  --chart-4: oklch(0.540 0.170 298);
+  --chart-5: oklch(0.550 0.170 16);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Obsidian (dark) — Neutral graphite · signal blue ---------- */
@@ -81,6 +97,14 @@
   --success: oklch(0.770 0.160 152);
   --warning: oklch(0.800 0.150 70);
   --destructive: oklch(0.700 0.180 24);
+  --chart-1: oklch(0.720 0.140 250);
+  --chart-2: oklch(0.770 0.150 155);
+  --chart-3: oklch(0.800 0.140 72);
+  --chart-4: oklch(0.740 0.140 300);
+  --chart-5: oklch(0.720 0.150 16);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Graphite (light) — Pure monochrome · Vercel-like ---------- */
@@ -99,6 +123,14 @@
   --success: oklch(0.520 0.140 152);
   --warning: oklch(0.620 0.150 65);
   --destructive: oklch(0.550 0.200 25);
+  --chart-1: oklch(0.180 0.000 0);
+  --chart-2: oklch(0.380 0.000 0);
+  --chart-3: oklch(0.540 0.000 0);
+  --chart-4: oklch(0.680 0.000 0);
+  --chart-5: oklch(0.790 0.000 0);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Graphite (dark) — Pure monochrome · Vercel-like ---------- */
@@ -117,6 +149,14 @@
   --success: oklch(0.770 0.160 152);
   --warning: oklch(0.800 0.150 70);
   --destructive: oklch(0.700 0.180 24);
+  --chart-1: oklch(0.920 0.000 0);
+  --chart-2: oklch(0.740 0.000 0);
+  --chart-3: oklch(0.580 0.000 0);
+  --chart-4: oklch(0.440 0.000 0);
+  --chart-5: oklch(0.340 0.000 0);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Midnight (light) — Deep navy · electric cyan ---------- */
@@ -135,6 +175,14 @@
   --success: oklch(0.520 0.140 152);
   --warning: oklch(0.620 0.150 65);
   --destructive: oklch(0.550 0.200 25);
+  --chart-1: oklch(0.540 0.110 220);
+  --chart-2: oklch(0.500 0.160 258);
+  --chart-3: oklch(0.520 0.140 155);
+  --chart-4: oklch(0.540 0.170 298);
+  --chart-5: oklch(0.610 0.150 65);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-5);
 }
 
 /* ---------- Midnight (dark) — Deep navy · electric cyan ---------- */
@@ -153,6 +201,14 @@
   --success: oklch(0.770 0.160 152);
   --warning: oklch(0.800 0.150 70);
   --destructive: oklch(0.700 0.180 24);
+  --chart-1: oklch(0.800 0.120 205);
+  --chart-2: oklch(0.720 0.140 255);
+  --chart-3: oklch(0.770 0.150 155);
+  --chart-4: oklch(0.760 0.130 298);
+  --chart-5: oklch(0.800 0.140 72);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-5);
 }
 
 /* ---------- Tokyo Night (light) — Ink blue · neon blue & pink ---------- */
@@ -171,6 +227,14 @@
   --success: oklch(0.550 0.140 135);
   --warning: oklch(0.620 0.130 65);
   --destructive: oklch(0.560 0.190 12);
+  --chart-1: oklch(0.520 0.160 265);
+  --chart-2: oklch(0.530 0.120 215);
+  --chart-3: oklch(0.550 0.140 135);
+  --chart-4: oklch(0.550 0.180 345);
+  --chart-5: oklch(0.620 0.130 65);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-4);
 }
 
 /* ---------- Tokyo Night (dark) — Ink blue · neon blue & pink ---------- */
@@ -189,6 +253,14 @@
   --success: oklch(0.800 0.140 130);
   --warning: oklch(0.800 0.110 75);
   --destructive: oklch(0.710 0.160 8);
+  --chart-1: oklch(0.730 0.130 268);
+  --chart-2: oklch(0.790 0.110 208);
+  --chart-3: oklch(0.800 0.140 130);
+  --chart-4: oklch(0.740 0.150 340);
+  --chart-5: oklch(0.800 0.110 75);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-4);
 }
 
 /* ---------- Catppuccin (light) — Mocha & Latte · soft mauve ---------- */
@@ -207,6 +279,14 @@
   --success: oklch(0.580 0.150 145);
   --warning: oklch(0.660 0.150 55);
   --destructive: oklch(0.550 0.190 15);
+  --chart-1: oklch(0.550 0.200 300);
+  --chart-2: oklch(0.530 0.170 255);
+  --chart-3: oklch(0.580 0.150 145);
+  --chart-4: oklch(0.640 0.160 52);
+  --chart-5: oklch(0.560 0.180 355);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-4);
 }
 
 /* ---------- Catppuccin (dark) — Mocha & Latte · soft mauve ---------- */
@@ -225,6 +305,14 @@
   --success: oklch(0.850 0.120 145);
   --warning: oklch(0.850 0.100 60);
   --destructive: oklch(0.750 0.130 5);
+  --chart-1: oklch(0.790 0.120 305);
+  --chart-2: oklch(0.770 0.120 248);
+  --chart-3: oklch(0.850 0.120 145);
+  --chart-4: oklch(0.820 0.120 55);
+  --chart-5: oklch(0.790 0.120 355);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-4);
 }
 
 /* ---------- Rosé Pine (light) — Muted plum · rose & gold ---------- */
@@ -243,6 +331,14 @@
   --success: oklch(0.550 0.090 215);
   --warning: oklch(0.660 0.130 65);
   --destructive: oklch(0.550 0.170 5);
+  --chart-1: oklch(0.560 0.110 10);
+  --chart-2: oklch(0.550 0.090 215);
+  --chart-3: oklch(0.660 0.130 65);
+  --chart-4: oklch(0.540 0.130 295);
+  --chart-5: oklch(0.550 0.170 5);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Rosé Pine (dark) — Muted plum · rose & gold ---------- */
@@ -261,6 +357,14 @@
   --success: oklch(0.800 0.080 200);
   --warning: oklch(0.850 0.110 75);
   --destructive: oklch(0.700 0.150 0);
+  --chart-1: oklch(0.820 0.070 20);
+  --chart-2: oklch(0.800 0.080 200);
+  --chart-3: oklch(0.850 0.110 75);
+  --chart-4: oklch(0.760 0.100 295);
+  --chart-5: oklch(0.700 0.150 0);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Nord (light) — Polar night · frost cyan ---------- */
@@ -279,6 +383,14 @@
   --success: oklch(0.550 0.120 140);
   --warning: oklch(0.650 0.120 75);
   --destructive: oklch(0.550 0.150 20);
+  --chart-1: oklch(0.520 0.090 235);
+  --chart-2: oklch(0.480 0.110 255);
+  --chart-3: oklch(0.550 0.120 140);
+  --chart-4: oklch(0.650 0.120 75);
+  --chart-5: oklch(0.530 0.110 325);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-4);
 }
 
 /* ---------- Nord (dark) — Polar night · frost cyan ---------- */
@@ -297,6 +409,14 @@
   --success: oklch(0.800 0.100 135);
   --warning: oklch(0.850 0.100 85);
   --destructive: oklch(0.680 0.120 20);
+  --chart-1: oklch(0.800 0.080 215);
+  --chart-2: oklch(0.720 0.090 255);
+  --chart-3: oklch(0.800 0.100 135);
+  --chart-4: oklch(0.850 0.100 85);
+  --chart-5: oklch(0.730 0.090 325);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-4);
 }
 
 /* ---------- Emerald (light) — Carbon console · mineral jade ---------- */
@@ -315,6 +435,14 @@
   --success: oklch(0.550 0.150 140);
   --warning: oklch(0.620 0.150 65);
   --destructive: oklch(0.550 0.200 25);
+  --chart-1: oklch(0.540 0.130 160);
+  --chart-2: oklch(0.520 0.130 225);
+  --chart-3: oklch(0.620 0.150 65);
+  --chart-4: oklch(0.540 0.150 285);
+  --chart-5: oklch(0.550 0.160 25);
+  --token-in: var(--chart-2);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Emerald (dark) — Carbon console · mineral jade ---------- */
@@ -333,6 +461,14 @@
   --success: oklch(0.820 0.170 135);
   --warning: oklch(0.800 0.150 70);
   --destructive: oklch(0.700 0.180 24);
+  --chart-1: oklch(0.780 0.150 160);
+  --chart-2: oklch(0.760 0.120 222);
+  --chart-3: oklch(0.800 0.140 72);
+  --chart-4: oklch(0.740 0.130 285);
+  --chart-5: oklch(0.730 0.140 24);
+  --token-in: var(--chart-2);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Gruvbox (light) — Retro warm · orange & yellow ---------- */
@@ -351,6 +487,14 @@
   --success: oklch(0.530 0.130 125);
   --warning: oklch(0.620 0.140 80);
   --destructive: oklch(0.540 0.200 28);
+  --chart-1: oklch(0.560 0.160 48);
+  --chart-2: oklch(0.530 0.130 125);
+  --chart-3: oklch(0.520 0.100 200);
+  --chart-4: oklch(0.620 0.140 80);
+  --chart-5: oklch(0.530 0.140 345);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Gruvbox (dark) — Retro warm · orange & yellow ---------- */
@@ -369,6 +513,14 @@
   --success: oklch(0.770 0.140 120);
   --warning: oklch(0.840 0.140 88);
   --destructive: oklch(0.660 0.190 30);
+  --chart-1: oklch(0.730 0.150 55);
+  --chart-2: oklch(0.770 0.140 120);
+  --chart-3: oklch(0.760 0.100 195);
+  --chart-4: oklch(0.840 0.140 88);
+  --chart-5: oklch(0.720 0.120 345);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Espresso (light) — Roasted brown · warm copper ---------- */
@@ -387,6 +539,14 @@
   --success: oklch(0.520 0.140 152);
   --warning: oklch(0.630 0.140 78);
   --destructive: oklch(0.550 0.200 25);
+  --chart-1: oklch(0.550 0.140 45);
+  --chart-2: oklch(0.520 0.140 152);
+  --chart-3: oklch(0.520 0.120 235);
+  --chart-4: oklch(0.630 0.140 78);
+  --chart-5: oklch(0.540 0.130 330);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 
 /* ---------- Espresso (dark) — Roasted brown · warm copper ---------- */
@@ -405,6 +565,14 @@
   --success: oklch(0.770 0.160 152);
   --warning: oklch(0.830 0.130 88);
   --destructive: oklch(0.700 0.180 24);
+  --chart-1: oklch(0.750 0.130 50);
+  --chart-2: oklch(0.770 0.140 152);
+  --chart-3: oklch(0.760 0.100 235);
+  --chart-4: oklch(0.830 0.130 88);
+  --chart-5: oklch(0.730 0.110 330);
+  --token-in: var(--accent-brand);
+  --token-cached: var(--success);
+  --token-out: var(--chart-3);
 }
 /* @@THEMES:END */
 
@@ -412,55 +580,101 @@
 :root[data-accent="amber"] {
   --accent-brand: oklch(0.62 0.145 68);
   --accent-brand-foreground: oklch(0.985 0.005 75);
+  --chart-1: var(--accent-brand);
+  --chart-3: oklch(0.54 0.145 250);
+  --token-in: var(--accent-brand);
+  --token-out: var(--chart-3);
 }
 .dark[data-accent="amber"] {
   --accent-brand: oklch(0.79 0.135 76);
   --accent-brand-foreground: oklch(0.145 0.012 62);
+  --chart-1: var(--accent-brand);
+  --chart-3: oklch(0.73 0.13 248);
+  --token-in: var(--accent-brand);
+  --token-out: var(--chart-3);
 }
 
 :root[data-accent="emerald"] {
   --accent-brand: oklch(0.54 0.145 158);
   --accent-brand-foreground: oklch(0.985 0.004 162);
+  --chart-1: var(--accent-brand);
+  --chart-2: oklch(0.53 0.145 235);
+  --token-in: var(--chart-2);
+  --token-out: oklch(0.60 0.145 65);
 }
 .dark[data-accent="emerald"] {
   --accent-brand: oklch(0.76 0.148 158);
   --accent-brand-foreground: oklch(0.15 0.018 162);
+  --chart-1: var(--accent-brand);
+  --chart-2: oklch(0.75 0.125 230);
+  --token-in: var(--chart-2);
+  --token-out: oklch(0.80 0.135 72);
 }
 
 :root[data-accent="cobalt"] {
   --accent-brand: oklch(0.54 0.175 258);
   --accent-brand-foreground: oklch(0.985 0.004 255);
+  --chart-1: var(--accent-brand);
+  --token-in: var(--accent-brand);
 }
 .dark[data-accent="cobalt"] {
   --accent-brand: oklch(0.73 0.145 255);
   --accent-brand-foreground: oklch(0.15 0.018 258);
+  --chart-1: var(--accent-brand);
+  --token-in: var(--accent-brand);
 }
 
 :root[data-accent="copper"] {
   --accent-brand: oklch(0.56 0.155 40);
   --accent-brand-foreground: oklch(0.985 0.005 55);
+  --chart-1: var(--accent-brand);
+  --chart-3: oklch(0.53 0.125 240);
+  --token-in: var(--accent-brand);
+  --token-out: var(--chart-3);
 }
 .dark[data-accent="copper"] {
   --accent-brand: oklch(0.735 0.14 44);
   --accent-brand-foreground: oklch(0.15 0.016 42);
+  --chart-1: var(--accent-brand);
+  --chart-3: oklch(0.75 0.115 238);
+  --token-in: var(--accent-brand);
+  --token-out: var(--chart-3);
 }
 
 :root[data-accent="violet"] {
   --accent-brand: oklch(0.55 0.195 292);
   --accent-brand-foreground: oklch(0.985 0.004 290);
+  --chart-1: var(--accent-brand);
+  --token-in: var(--accent-brand);
 }
 .dark[data-accent="violet"] {
   --accent-brand: oklch(0.775 0.13 296);
   --accent-brand-foreground: oklch(0.16 0.02 292);
+  --chart-1: var(--accent-brand);
+  --token-in: var(--accent-brand);
 }
 
 :root[data-accent="mono"] {
   --accent-brand: oklch(0.26 0.006 255);
   --accent-brand-foreground: oklch(0.985 0.003 255);
+  --chart-1: oklch(0.20 0.004 255);
+  --chart-2: oklch(0.38 0.004 255);
+  --chart-3: oklch(0.54 0.004 255);
+  --chart-4: oklch(0.68 0.004 255);
+  --chart-5: oklch(0.79 0.004 255);
+  --token-in: var(--accent-brand);
+  --token-out: var(--chart-3);
 }
 .dark[data-accent="mono"] {
   --accent-brand: oklch(0.90 0.006 255);
   --accent-brand-foreground: oklch(0.15 0.006 255);
+  --chart-1: oklch(0.92 0.004 255);
+  --chart-2: oklch(0.74 0.004 255);
+  --chart-3: oklch(0.58 0.004 255);
+  --chart-4: oklch(0.44 0.004 255);
+  --chart-5: oklch(0.34 0.004 255);
+  --token-in: var(--accent-brand);
+  --token-out: var(--chart-3);
 }
 
 * {

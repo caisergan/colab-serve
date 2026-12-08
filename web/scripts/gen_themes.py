@@ -11,54 +11,137 @@ import math, re, pathlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # (L, C, H) tuples. dark/light: neutral hue + chroma + base lightness.
+# chart: 5-series palette-harmonized (dark, light) tuples for ring/donut charts.
+# token_in / token_out: semantic overrides when accent collides with success/warning.
 THEMES = [
     dict(id="obsidian", name="Obsidian", tagline="Neutral graphite · signal blue",
          dark=dict(h=260, c=0.005, b=0.145), light=dict(h=260, c=0.003, b=0.975),
-         accent=((0.72, 0.14, 250), (0.53, 0.17, 255))),
+         accent=((0.72, 0.14, 250), (0.53, 0.17, 255)),
+         chart=[
+             ((0.72, 0.14, 250), (0.53, 0.17, 255)),
+             ((0.77, 0.15, 155), (0.52, 0.14, 155)),
+             ((0.80, 0.14, 72),  (0.60, 0.15, 65)),
+             ((0.74, 0.14, 300), (0.54, 0.17, 298)),
+             ((0.72, 0.15, 16),  (0.55, 0.17, 16)),
+         ],
+         token_out="var(--chart-3)"),
     dict(id="graphite", name="Graphite", tagline="Pure monochrome · Vercel-like",
          dark=dict(h=0, c=0.0, b=0.13), light=dict(h=0, c=0.0, b=0.985),
-         accent=((0.93, 0.0, 0), (0.22, 0.0, 0))),
+         accent=((0.93, 0.0, 0), (0.22, 0.0, 0)),
+         chart=[
+             ((0.92, 0.0, 0), (0.18, 0.0, 0)),
+             ((0.74, 0.0, 0), (0.38, 0.0, 0)),
+             ((0.58, 0.0, 0), (0.54, 0.0, 0)),
+             ((0.44, 0.0, 0), (0.68, 0.0, 0)),
+             ((0.34, 0.0, 0), (0.79, 0.0, 0)),
+         ],
+         token_out="var(--chart-3)"),
     dict(id="midnight", name="Midnight", tagline="Deep navy · electric cyan",
          dark=dict(h=255, c=0.022, b=0.16), light=dict(h=240, c=0.008, b=0.975),
-         accent=((0.80, 0.12, 205), (0.54, 0.11, 220))),
+         accent=((0.80, 0.12, 205), (0.54, 0.11, 220)),
+         chart=[
+             ((0.80, 0.12, 205), (0.54, 0.11, 220)),
+             ((0.72, 0.14, 255), (0.50, 0.16, 258)),
+             ((0.77, 0.15, 155), (0.52, 0.14, 155)),
+             ((0.76, 0.13, 298), (0.54, 0.17, 298)),
+             ((0.80, 0.14, 72),  (0.61, 0.15, 65)),
+         ],
+         token_out="var(--chart-5)"),
     dict(id="tokyonight", name="Tokyo Night", tagline="Ink blue · neon blue & pink",
          dark=dict(h=278, c=0.03, b=0.19), light=dict(h=270, c=0.012, b=0.965),
          accent=((0.73, 0.13, 268), (0.52, 0.16, 265)),
          success=((0.80, 0.14, 130), (0.55, 0.14, 135)),
          warning=((0.80, 0.11, 75), (0.62, 0.13, 65)),
-         destructive=((0.71, 0.16, 8), (0.56, 0.19, 12))),
+         destructive=((0.71, 0.16, 8), (0.56, 0.19, 12)),
+         chart=[
+             ((0.73, 0.13, 268), (0.52, 0.16, 265)),
+             ((0.79, 0.11, 208), (0.53, 0.12, 215)),
+             ((0.80, 0.14, 130), (0.55, 0.14, 135)),
+             ((0.74, 0.15, 340), (0.55, 0.18, 345)),
+             ((0.80, 0.11, 75),  (0.62, 0.13, 65)),
+         ],
+         token_out="var(--chart-4)"),
     dict(id="catppuccin", name="Catppuccin", tagline="Mocha & Latte · soft mauve",
          dark=dict(h=283, c=0.03, b=0.21), light=dict(h=265, c=0.012, b=0.96),
          accent=((0.79, 0.12, 305), (0.55, 0.20, 300)),
          success=((0.85, 0.12, 145), (0.58, 0.15, 145)),
          warning=((0.85, 0.10, 60), (0.66, 0.15, 55)),
-         destructive=((0.75, 0.13, 5), (0.55, 0.19, 15))),
+         destructive=((0.75, 0.13, 5), (0.55, 0.19, 15)),
+         chart=[
+             ((0.79, 0.12, 305), (0.55, 0.20, 300)),
+             ((0.77, 0.12, 248), (0.53, 0.17, 255)),
+             ((0.85, 0.12, 145), (0.58, 0.15, 145)),
+             ((0.82, 0.12, 55),  (0.64, 0.16, 52)),
+             ((0.79, 0.12, 355), (0.56, 0.18, 355)),
+         ],
+         token_out="var(--chart-4)"),
     dict(id="rosepine", name="Rosé Pine", tagline="Muted plum · rose & gold",
          dark=dict(h=292, c=0.028, b=0.18), light=dict(h=70, c=0.015, b=0.97),
          accent=((0.82, 0.07, 20), (0.56, 0.11, 10)),
          success=((0.80, 0.08, 200), (0.55, 0.09, 215)),
          warning=((0.85, 0.11, 75), (0.66, 0.13, 65)),
-         destructive=((0.70, 0.15, 0), (0.55, 0.17, 5))),
+         destructive=((0.70, 0.15, 0), (0.55, 0.17, 5)),
+         chart=[
+             ((0.82, 0.07, 20),  (0.56, 0.11, 10)),
+             ((0.80, 0.08, 200), (0.55, 0.09, 215)),
+             ((0.85, 0.11, 75),  (0.66, 0.13, 65)),
+             ((0.76, 0.10, 295), (0.54, 0.13, 295)),
+             ((0.70, 0.15, 0),   (0.55, 0.17, 5)),
+         ],
+         token_out="var(--chart-3)"),
     dict(id="nordic", name="Nord", tagline="Polar night · frost cyan",
          dark=dict(h=262, c=0.02, b=0.235), light=dict(h=250, c=0.01, b=0.97),
          accent=((0.80, 0.08, 215), (0.52, 0.09, 235)),
          success=((0.80, 0.10, 135), (0.55, 0.12, 140)),
          warning=((0.85, 0.10, 85), (0.65, 0.12, 75)),
-         destructive=((0.68, 0.12, 20), (0.55, 0.15, 20))),
+         destructive=((0.68, 0.12, 20), (0.55, 0.15, 20)),
+         chart=[
+             ((0.80, 0.08, 215), (0.52, 0.09, 235)),
+             ((0.72, 0.09, 255), (0.48, 0.11, 255)),
+             ((0.80, 0.10, 135), (0.55, 0.12, 140)),
+             ((0.85, 0.10, 85),  (0.65, 0.12, 75)),
+             ((0.73, 0.09, 325), (0.53, 0.11, 325)),
+         ],
+         token_out="var(--chart-4)"),
     dict(id="emerald", name="Emerald", tagline="Carbon console · mineral jade",
          dark=dict(h=165, c=0.01, b=0.15), light=dict(h=160, c=0.006, b=0.975),
          accent=((0.78, 0.15, 160), (0.54, 0.13, 160)),
-         success=((0.82, 0.17, 135), (0.55, 0.15, 140))),
+         success=((0.82, 0.17, 135), (0.55, 0.15, 140)),
+         chart=[
+             ((0.78, 0.15, 160), (0.54, 0.13, 160)),
+             ((0.76, 0.12, 222), (0.52, 0.13, 225)),
+             ((0.80, 0.14, 72),  (0.62, 0.15, 65)),
+             ((0.74, 0.13, 285), (0.54, 0.15, 285)),
+             ((0.73, 0.14, 24),  (0.55, 0.16, 25)),
+         ],
+         token_in="var(--chart-2)",
+         token_out="var(--chart-3)"),
     dict(id="gruvbox", name="Gruvbox", tagline="Retro warm · orange & yellow",
          dark=dict(h=70, c=0.012, b=0.22), light=dict(h=92, c=0.035, b=0.955),
          accent=((0.73, 0.15, 55), (0.56, 0.16, 48)),
          success=((0.77, 0.14, 120), (0.53, 0.13, 125)),
          warning=((0.84, 0.14, 88), (0.62, 0.14, 80)),
-         destructive=((0.66, 0.19, 30), (0.54, 0.20, 28))),
+         destructive=((0.66, 0.19, 30), (0.54, 0.20, 28)),
+         chart=[
+             ((0.73, 0.15, 55),  (0.56, 0.16, 48)),
+             ((0.77, 0.14, 120), (0.53, 0.13, 125)),
+             ((0.76, 0.10, 195), (0.52, 0.10, 200)),
+             ((0.84, 0.14, 88),  (0.62, 0.14, 80)),
+             ((0.72, 0.12, 345), (0.53, 0.14, 345)),
+         ],
+         token_out="var(--chart-3)"),
     dict(id="caffeine", name="Espresso", tagline="Roasted brown · warm copper",
          dark=dict(h=55, c=0.012, b=0.155), light=dict(h=70, c=0.012, b=0.975),
          accent=((0.75, 0.13, 50), (0.55, 0.14, 45)),
-         warning=((0.83, 0.13, 88), (0.63, 0.14, 78))),
+         warning=((0.83, 0.13, 88), (0.63, 0.14, 78)),
+         chart=[
+             ((0.75, 0.13, 50),  (0.55, 0.14, 45)),
+             ((0.77, 0.14, 152), (0.52, 0.14, 152)),
+             ((0.76, 0.10, 235), (0.52, 0.12, 235)),
+             ((0.83, 0.13, 88),  (0.63, 0.14, 78)),
+             ((0.73, 0.11, 330), (0.54, 0.13, 330)),
+         ],
+         token_out="var(--chart-3)"),
 ]
 
 DEFAULT_SEM = dict(
@@ -136,6 +219,13 @@ for i, t in enumerate(THEMES):
         toks["accent-brand-foreground"] = fg_for(acc)
         for k in sem:
             toks[k] = sem[k][idx]
+        for ci, c_pair in enumerate(t["chart"], start=1):
+            toks[f"chart-{ci}"] = c_pair[idx]
+        ref_toks = {
+            "token-in": t.get("token_in", "var(--accent-brand)"),
+            "token-cached": "var(--success)",
+            "token-out": t.get("token_out", "var(--chart-3)"),
+        }
         if mode == "light":
             sel = f':root[data-palette="{t["id"]}"]'
             if i == 0:
@@ -144,7 +234,9 @@ for i, t in enumerate(THEMES):
             sel = f'.dark[data-palette="{t["id"]}"]'
             if i == 0:
                 sel = ".dark,\n" + sel
-        body = "\n".join(f"  --{k}: {ok(v)};" for k, v in toks.items())
+        lines = [f"  --{k}: {ok(v)};" for k, v in toks.items()]
+        lines.extend(f"  --{k}: {v};" for k, v in ref_toks.items())
+        body = "\n".join(lines)
         header = f"/* ---------- {t['name']} ({mode}) — {t['tagline']} ---------- */\n" if True else ""
         css_blocks.append(f"{header}{sel} {{\n{body}\n}}\n")
         t.setdefault("_prev", {})[mode] = {

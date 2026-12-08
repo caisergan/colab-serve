@@ -166,6 +166,35 @@ export interface LogEntry {
   message: string;
 }
 
+export interface ModelUsageStats {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_hit_pct: number | null;
+  last_used_at: number | null;
+}
+
+export interface UsageBucket {
+  started_at: number;
+  updated_at: number | null;
+  requests: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_hit_pct: number | null;
+  models: ModelUsageStats[];
+}
+
+export interface UsageSnapshot {
+  all_time: UsageBucket;
+  session: UsageBucket;
+  path: string;
+}
+
 export interface OverviewResponse {
   colab: ColabInfo;
   server: ServerTelemetry;
@@ -181,6 +210,7 @@ export interface OverviewResponse {
   saved_models: ModelFamily[];
   catalog: ModelCatalogItem[];
   streams: StreamsSnapshot;
+  usage: UsageSnapshot;
 }
 
 export interface SettingsResponse {

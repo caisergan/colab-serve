@@ -2,15 +2,12 @@ import * as React from "react";
 import {
   Activity,
   ArrowUpRight,
-  Cable,
   Flame,
   Gauge,
   Play,
-  Power,
   Radar,
   Terminal,
   TerminalSquare,
-  Wallet,
 } from "lucide-react";
 import type { Dashboard } from "@/hooks/useDashboard";
 import type { RouteKey } from "@/components/shell/Sidebar";
@@ -20,7 +17,6 @@ import { AreaChart } from "@/components/ui/AreaChart";
 import {
   EmptyState,
   Eyebrow,
-  Meter,
   Panel,
   PanelHeader,
   Segmented,
@@ -29,6 +25,7 @@ import {
   TickMeter,
   type DotTone,
 } from "@/components/ui/kit";
+import { ComputeUsagePanel } from "@/components/overview/ComputeUsagePanel";
 import { isActive, RateBar, sourceLabel, StreamStatus } from "@/components/streams/streamUtils";
 
 const RANGES = [
@@ -50,7 +47,6 @@ export function OverviewPage({
 }) {
   const { overview, history, logs, actions, busy } = dash;
   const [range, setRange] = React.useState<number>(300);
-  const [confirmStop, setConfirmStop] = React.useState<string | null>(null);
 
   // Pad history so the chart always spans the selected range
   const series = React.useMemo(() => {
@@ -64,7 +60,6 @@ export function OverviewPage({
   const searching = allocator.status === "searching";
   const launching = Boolean(job?.running && (job.name.startsWith("launch:") || job.name === "start.sh"));
   const hasVm = colab.sessions.length > 0;
-  const rateActive = Boolean(colab.usage_rate && !/^0(\.0+)?\/hr$/i.test(colab.usage_rate.trim()));
   const defaultModel = catalog.find((m) => m.id === effective_global.default_model) ?? catalog[0];
 
   const peakInRange = Math.max(0, ...series);
@@ -360,79 +355,8 @@ export function OverviewPage({
           )}
         </Panel>
 
-        {/* Compute */}
-        <Panel className="lg:col-span-4">
-          <PanelHeader
-            title="Compute"
-            icon={Wallet}
-            meta={colab.updated_at ? `checked ${formatClock(colab.updated_at)}` : undefined}
-          />
-          <div className="flex flex-1 flex-col gap-4 px-4 pt-1 pb-4">
-            <div className="flex items-end justify-between">
-              <div>
-                <div className="flex items-baseline gap-1">
-                  <span className="font-mono text-3xl font-medium tracking-[-0.03em] tabular-nums text-foreground">
-                    {colab.balance_cu != null ? colab.balance_cu.toFixed(2) : "—"}
-                  </span>
-                  <span className="font-mono text-xs text-muted-foreground">CU</span>
-                </div>
-              </div>
-              <span className={cn("inline-flex items-center gap-1.5 font-mono text-[12px] tabular-nums", rateActive ? "text-warning" : "text-muted-foreground")}>
-                <StatusDot tone={rateActive ? "warning" : "muted"} pulse={rateActive} />
-                {colab.usage_rate || "—"}
-              </span>
-            </div>
-            <div className="space-y-2.5">
-              {[
-                ["G4", colab.g4_hours, "12.35 CU/h"],
-                ["H100", colab.h100_hours, "18.05 CU/h"],
-              ].map(([gpu, hrs, rate]) => (
-                <div key={String(gpu)}>
-                  <div className="mb-1 flex justify-between font-mono text-[11px] tabular-nums">
-                    <span className="text-foreground">{gpu} <span className="text-muted-foreground">· {rate}</span></span>
-                    <span className="text-muted-foreground">≈{hrs ?? "—"}h left</span>
-                  </div>
-                  <Meter max={24} segments={[{ value: Number(hrs ?? 0), tone: gpu === "G4" ? "brand" : "muted" }]} />
-                </div>
-              ))}
-            </div>
-            <div className="mt-auto border-t border-border pt-3">
-              <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-                Active VMs ({colab.sessions.length})
-              </div>
-              {colab.sessions.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No billable VMs running.</p>
-              ) : (
-                colab.sessions.map((s) => (
-                  <div key={s.name} className="flex items-center justify-between gap-2 py-1">
-                    <span className="flex min-w-0 items-center gap-2 font-mono text-[12px]">
-                      <StatusDot tone="success" pulse />
-                      <span className="text-foreground">{s.gpu}</span>
-                      <span className="truncate text-muted-foreground">{s.name}</span>
-                    </span>
-                    {confirmStop === s.name ? (
-                      <span className="flex items-center gap-1">
-                        <Button size="xs" variant="destructive" onClick={() => { setConfirmStop(null); void actions.stopVm(s.name); }}>
-                          Confirm stop
-                        </Button>
-                        <Button size="xs" variant="ghost" onClick={() => setConfirmStop(null)}>Cancel</Button>
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1">
-                        <Button size="xs" variant="ghost" aria-label={`Reconnect tunnel to ${s.name}`} disabled={busy !== null || Boolean(job?.running)} onClick={() => void actions.reconnect(s.name)}>
-                          <Cable className="h-3 w-3" />
-                        </Button>
-                        <Button size="xs" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy !== null || Boolean(job?.running)} onClick={() => setConfirmStop(s.name)}>
-                          <Power className="h-3 w-3" /> Stop
-                        </Button>
-                      </span>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </Panel>
+        {/* Compute & Tokens */}
+        <ComputeUsagePanel dash={dash} />
 
         {/* Activity */}
         <Panel className="lg:col-span-8">
