@@ -209,13 +209,23 @@ export const PRESET_SCHEMA: Record<ModelFamily, PresetGroup[]> = {
       title: "Weights",
       fields: [
         {
+          key: "variant",
+          label: "Weight variant",
+          hint: "Self-calibrated stock retains max reasoning; uncensored uses MikeRoz abliterated EXL3",
+          kind: "select",
+          options: [
+            { value: "stock", label: "Self-calibrated", note: "turboderp · max reasoning" },
+            { value: "uncensored", label: "Uncensored", note: "MikeRoz · abliterated" },
+          ],
+        },
+        {
           key: "tier",
           label: "EXL3 quantization tier",
           kind: "select",
           options: [
-            { value: "2.51", label: "2.51 bpw", note: "98.1 GiB · fastest" },
-            { value: "3.05", label: "3.05 bpw", note: "117.5 GiB · balanced" },
-            { value: "4.05", label: "4.05 bpw", note: "153.8 GiB · Q4-class" },
+            { value: "2.51", label: "2.60 / 2.51 bpw", note: "~100 GiB · fastest" },
+            { value: "3.05", label: "3.10 / 3.05 bpw", note: "~119 GiB · smart default" },
+            { value: "4.05", label: "4.10 / 4.05 bpw", note: "~155 GiB · Q4-class" },
           ],
         },
         { key: "gpu", label: "GPU target", kind: "select", options: GPU_OPTS },
@@ -229,9 +239,10 @@ export const PRESET_SCHEMA: Record<ModelFamily, PresetGroup[]> = {
           label: "Profile",
           kind: "select",
           options: [
-            { value: "single", label: "single", note: "solo" },
-            { value: "concur", label: "concur", note: "8 agents" },
-            { value: "prefill-fast", label: "prefill-fast", note: "v3 only" },
+            { value: "agents", label: "agents", note: "2–4 agents · 4 slots" },
+            { value: "single", label: "single", note: "solo · 1 slot" },
+            { value: "concur", label: "concur", note: "8 agents · 8 slots" },
+            { value: "prefill-fast", label: "prefill-fast", note: "solo · v3 only" },
           ],
         },
         {
@@ -261,6 +272,7 @@ export const PRESET_SCHEMA: Record<ModelFamily, PresetGroup[]> = {
         {
           key: "kv",
           label: "KV cache",
+          hint: "auto picks 64K VRAM-resident int8 streaming for 4-slot agents",
           kind: "select",
           options: [
             { value: "auto", label: "auto" },
@@ -347,6 +359,7 @@ export function buildCliPreview(
   const changed = (k: string) => isFieldModified(draft, defaults, k);
   const val = (k: string) => fieldValueToString(draft[k]);
 
+  if (family === "glm53" && changed("variant")) parts.push("--variant", val("variant"));
   if (family === "glm53" && changed("tier")) parts.push(val("tier"));
   if (changed("gpu")) parts.push("--gpu", val("gpu").toLowerCase());
   if (changed("profile")) parts.push("--profile", val("profile"));
