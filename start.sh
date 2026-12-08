@@ -11,7 +11,9 @@
 #   - ds41        [748B · G4, HF_TOKEN]  DeepSeek-V4.1-Flash Abliterated 748B Mix-128G via Project Maya (max intelligence, long download)
 #
 # Usage:
-#   ./start.sh                                                     # Show account/credits + interactive selector (models + active VMs)
+#   ./start.sh                                                     # Show account/credits + interactive selector (models + active VMs + settings + web)
+#   ./start.sh web [--web-port 18101] [--no-open]                  # Launch local Web Dashboard & Live Streams Wall (aliases: ui, dashboard)
+#   ./start.sh settings [show|reset [all|global|<model>]]          # Configure global defaults & per-model presets (~/.config/colab-serve/settings.json)
 #   ./start.sh ssh [SESSION] [--force]                             # Enter an active Colab VM via interactive SSH shell (aliases: shell, connect, enter)
 #   ./start.sh tunnel [SESSION] [--port 18100] [--bg] [--bench]    # Reconnect local API tunnel to an active Colab VM
 #   ./start.sh stop [SESSION]                                      # Stop an active Colab VM & local tunnel
@@ -19,10 +21,13 @@
 #   ./start.sh qwen4 [q8_0|q6_k|q5_k_m|q4_k_m|iq4_xs|iq3_s|iq2_xs|iq2_xxs] [--profile speed|concur] [--engine prebuilt|source] [--parallel 1..8] [--kv q8_0|bf16|f16] [--gpu auto|g4|h100|a100] [--ctx 131072] [--reasoning auto|on|off] [--no-vision] [--no-mtp] [--bg] [--bench]
 #   ./start.sh glm53 [2.51|3.05|4.05] [--engine v3|stock] [--profile single|concur|prefill-fast] [--parallel 1..8] [--kv auto|int8|k8v4] [--gpu g4|h100|auto] [--ctx 131072|262144] [--bg] [--bench]
 #   ./start.sh ds41 [--profile single|concur] [--parallel 1..8] [--drafter xs2|full|none] [--gpu g4|h100|auto] [--ctx 131072|262144] [--bg] [--bench]
-#   ./start.sh [model options...] [--port 18100] [--session colab-g4] [--bg] [--bench] [--bench-concur N] [--no-wait] [--no-notify] [--dry-run]
+#   ./start.sh [model options...] [--port 18100] [--session colab-g4] [--bg|--fg] [--bench|--no-bench] [--bench-concur N] [--wait|--no-wait] [--notify|--no-notify] [--no-preset] [--dry-run]
 #
 # Examples:
-#   ./start.sh                                     # Interactive account check + model & GPU picker (Enter ×2 launches recommended G4 setup)
+#   ./start.sh                                     # Interactive account check + model & GPU picker (Enter ×2 launches recommended/preset setup)
+#   ./start.sh web                                 # Open local Web Dashboard & Live Streams Wall on http://127.0.0.1:18101
+#   ./start.sh settings                            # Interactive settings & per-model presets editor
+#   ./start.sh settings show                       # Print saved settings & presets JSON
 #   ./start.sh qwen4-nvfp4                         # Multi-agent #1: Qwen4 NVFP4 + DFlash2 + RadixCache + Mamba L3/64 (G4, speed)
 #   ./start.sh qwen4-nvfp4 --hicache               # Same + opt-in CPU RAM L2 KV HiCache (up to 120 GiB host RAM for long sessions)
 #   ./start.sh qwen4-nvfp4 --profile concur --bench # Heavy 8-32 pi agent swarm (flashinfer_cutlass + live benchmark)
@@ -31,9 +36,10 @@
 #   ./start.sh glm53 2.51 --profile concur --parallel 8  # GLM-5.3-Flash Maxrio9 v3 Multi-Slot DFlash2 (8 agents)
 #   ./start.sh glm53 3.05 --profile prefill-fast   # GLM-5.3-Flash v3 with TF32/BF16-TC prefill acceleration
 #   ./start.sh ds41 --drafter xs2 --profile concur # DeepSeek-V4.1-Flash Abliterated (parallel RAM+SSD download, SLOT_KEEP=1)
-#   ./start.sh qwen4-nvfp4 --dry-run               # Show account/credits + resolved plan without starting a VM
+#   ./start.sh qwen4-nvfp4 --no-preset --dry-run   # Ignore saved presets & show built-in plan without starting a VM
 #
 # Tuning env vars:
+#   COLAB_SERVE_CONFIG=...         # Override settings/presets JSON path (default: ~/.config/colab-serve/settings.json)
 #   COLAB_RETRY_BASE=12            # Fixed seconds between retry cycles (default: 10,12,15,18,22)
 #   COLAB_WAIT_CAP=25              # Max seconds between retry cycles (default: 25)
 #   COLAB_CLI_REQUEST_TIMEOUT=35   # HTTP timeout per assign call in seconds (default: 35)
@@ -59,6 +65,20 @@ else
   COLAB_BIN="$HOME/.local/bin/colab"
 fi
 KEY="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
+CONFIG_FILE="${COLAB_SERVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/colab-serve/settings.json}"
+
+ENV_NOTIFY_SET="0"
+[ -n "${COLAB_NOTIFY+x}" ] && ENV_NOTIFY_SET="1"
+ENV_GPU_ORDER_SET="0"
+[ -n "${COLAB_GPU_ORDER+x}" ] && ENV_GPU_ORDER_SET="1"
+
+USE_PRESETS="1"
+PRESET_APPLIED="0"
+GLOBAL_SETTINGS_LOADED="0"
+SETTINGS_CORRUPT_WARNED="0"
+DEFAULT_MODEL_SAVED=""
+SETTINGS_SUBCMD=""
+SETTINGS_TARGET=""
 
 MODEL_FAMILY=""
 MODEL_EXPLICIT="0"
@@ -70,34 +90,51 @@ GPU_EXPLICIT="0"
 MODEL_PROFILE=""
 PROFILE_EXPLICIT="0"
 MODEL_ENGINE=""
+ENGINE_EXPLICIT="0"
 PARALLEL=""
 PARALLEL_EXPLICIT="0"
 KV_ARG=""
 KV_EXPLICIT="0"
 GLM_TIER="2.51"
+GLM_TIER_EXPLICIT="0"
 QWEN_QUANT="q8_0"
+QUANT_EXPLICIT="0"
 QWEN_REASONING="auto"
+REASONING_EXPLICIT="0"
 QWEN_VISION="1"
+VISION_EXPLICIT="0"
 QWEN_MTP="1"
+MTP_EXPLICIT="0"
 QWEN_NVFP4_SPEC="dflash"
+SPEC_EXPLICIT="0"
 QWEN_NVFP4_KV="bf16"
 QWEN_NVFP4_MOE="auto"
 QWEN_NVFP4_HICACHE_GB="0"
+HICACHE_EXPLICIT="0"
 MOE_EXPLICIT="0"
 QWEN_KV="q8_0"
 GLM_KV="auto"
 DS4_DRAFTER="xs2"
+DRAFTER_EXPLICIT="0"
 CTX="131072"
 CTX_EXPLICIT="0"
 LOCAL_PORT="18100"
+PORT_EXPLICIT="0"
 SESSION="colab-g4"
 SESSION_EXPLICIT="0"
 TUNNEL_MODE="fg"
+TUNNEL_EXPLICIT="0"
 BENCH_ON="0"
+BENCH_EXPLICIT="0"
 BENCH_CONCUR="0"
+BENCH_CONCUR_EXPLICIT="0"
 WAIT_FOR_GPU="1"
+WAIT_EXPLICIT="0"
 NOTIFY_ON="${COLAB_NOTIFY:-1}"
+NOTIFY_EXPLICIT="0"
 DRY_RUN="0"
+WEB_PORT="18101"
+WEB_NO_OPEN="0"
 
 normalize_qwen_quant() {
   local raw
@@ -167,6 +204,22 @@ notify_mac() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    settings|config|preset|presets)
+      ACTION_MODE="settings"; SETTINGS_SUBCMD="${SETTINGS_SUBCMD:-menu}"; shift ;;
+    web|ui|dashboard)
+      ACTION_MODE="web"; shift ;;
+    --web-port)
+      [ $# -ge 2 ] || { echo "Missing value for --web-port" >&2; exit 1; }
+      if [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 1 ] && [ "$2" -le 65535 ]; then
+        WEB_PORT="$2"
+      else
+        echo "Invalid --web-port '$2' (expected integer 1..65535)" >&2
+        exit 1
+      fi
+      shift 2
+      ;;
+    --no-open)
+      WEB_NO_OPEN="1"; shift ;;
     ssh|shell|connect|enter|in)
       ACTION_MODE="ssh"; shift ;;
     tunnel|connect-api)
@@ -176,13 +229,33 @@ while [ $# -gt 0 ]; do
     --force)
       SSH_FORCE="1"; shift ;;
     qwen4|qwen|qwen4-35b|qwen4-35b-a3b)
-      MODEL_FAMILY="qwen4"; MODEL_EXPLICIT="1"; shift ;;
+      if [ "$ACTION_MODE" = "settings" ] && [ "$SETTINGS_SUBCMD" = "reset" ] && [ -z "$SETTINGS_TARGET" ]; then
+        SETTINGS_TARGET="qwen4"
+      else
+        MODEL_FAMILY="qwen4"; MODEL_EXPLICIT="1"
+      fi
+      shift ;;
     qwen4-nvfp4|qwen4-sglang|qwen4-dealign|dealign|dealignai|nvfp4)
-      MODEL_FAMILY="qwen4-nvfp4"; MODEL_EXPLICIT="1"; shift ;;
+      if [ "$ACTION_MODE" = "settings" ] && [ "$SETTINGS_SUBCMD" = "reset" ] && [ -z "$SETTINGS_TARGET" ]; then
+        SETTINGS_TARGET="qwen4-nvfp4"
+      else
+        MODEL_FAMILY="qwen4-nvfp4"; MODEL_EXPLICIT="1"
+      fi
+      shift ;;
     glm53|glm|glm-5.3)
-      MODEL_FAMILY="glm53"; MODEL_EXPLICIT="1"; shift ;;
+      if [ "$ACTION_MODE" = "settings" ] && [ "$SETTINGS_SUBCMD" = "reset" ] && [ -z "$SETTINGS_TARGET" ]; then
+        SETTINGS_TARGET="glm53"
+      else
+        MODEL_FAMILY="glm53"; MODEL_EXPLICIT="1"
+      fi
+      shift ;;
     ds41|ds4|deepseek|deepseek-v4.1|deepseek-v4.1-flash)
-      MODEL_FAMILY="ds41"; MODEL_EXPLICIT="1"; shift ;;
+      if [ "$ACTION_MODE" = "settings" ] && [ "$SETTINGS_SUBCMD" = "reset" ] && [ -z "$SETTINGS_TARGET" ]; then
+        SETTINGS_TARGET="ds41"
+      else
+        MODEL_FAMILY="ds41"; MODEL_EXPLICIT="1"
+      fi
+      shift ;;
     --model|-m)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       case "$2" in
@@ -208,12 +281,12 @@ while [ $# -gt 0 ]; do
       FORCE_MENU="1"; shift ;;
     2.51|3.05|4.05)
       MODEL_FAMILY="glm53"; MODEL_EXPLICIT="1"
-      GLM_TIER="$1"; shift ;;
+      GLM_TIER="$1"; GLM_TIER_EXPLICIT="1"; shift ;;
     --quant|-q)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       if _q="$(normalize_qwen_quant "$2")"; then
         MODEL_FAMILY="qwen4"; MODEL_EXPLICIT="1"
-        QWEN_QUANT="$_q"
+        QWEN_QUANT="$_q"; QUANT_EXPLICIT="1"
       else
         echo "Unknown --quant '$2' (expected: q8_0, q6_k, q5_k_m, q4_k_m, iq4_xs, iq3_s, iq2_xs, iq2_xxs)" >&2
         exit 1
@@ -223,36 +296,36 @@ while [ $# -gt 0 ]; do
     --reasoning)
       [ $# -ge 2 ] || { echo "Missing value for --reasoning" >&2; exit 1; }
       case "$2" in
-        auto|on|off) QWEN_REASONING="$2" ;;
+        auto|on|off) QWEN_REASONING="$2"; REASONING_EXPLICIT="1" ;;
         *) echo "Unknown --reasoning '$2' (expected: auto, on, or off)" >&2; exit 1 ;;
       esac
       shift 2
       ;;
-    --vision)       QWEN_VISION="1"; shift ;;
-    --no-vision)    QWEN_VISION="0"; shift ;;
-    --mtp)          QWEN_MTP="1"; shift ;;
-    --no-mtp)       QWEN_MTP="0"; shift ;;
+    --vision)       QWEN_VISION="1"; VISION_EXPLICIT="1"; shift ;;
+    --no-vision)    QWEN_VISION="0"; VISION_EXPLICIT="1"; shift ;;
+    --mtp)          QWEN_MTP="1"; MTP_EXPLICIT="1"; shift ;;
+    --no-mtp)       QWEN_MTP="0"; MTP_EXPLICIT="1"; shift ;;
     --spec)
       [ $# -ge 2 ] || { echo "Missing value for --spec" >&2; exit 1; }
       _spec="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
       case "$_spec" in
-        dflash|nextn|none) QWEN_NVFP4_SPEC="$_spec" ;;
+        dflash|nextn|none) QWEN_NVFP4_SPEC="$_spec"; SPEC_EXPLICIT="1" ;;
         *) echo "Unknown --spec '$2' (expected: dflash, nextn, or none)" >&2; exit 1 ;;
       esac
       shift 2
       ;;
     --no-dflash)
-      QWEN_NVFP4_SPEC="none"; shift ;;
+      QWEN_NVFP4_SPEC="none"; SPEC_EXPLICIT="1"; shift ;;
     --hicache)
-      QWEN_NVFP4_HICACHE_GB="auto"; shift ;;
+      QWEN_NVFP4_HICACHE_GB="auto"; HICACHE_EXPLICIT="1"; shift ;;
     --no-hicache)
-      QWEN_NVFP4_HICACHE_GB="0"; shift ;;
+      QWEN_NVFP4_HICACHE_GB="0"; HICACHE_EXPLICIT="1"; shift ;;
     --hicache-gb)
       [ $# -ge 2 ] || { echo "Missing value for --hicache-gb" >&2; exit 1; }
       if [ "$2" = "auto" ]; then
-        QWEN_NVFP4_HICACHE_GB="auto"
+        QWEN_NVFP4_HICACHE_GB="auto"; HICACHE_EXPLICIT="1"
       elif [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 0 ] && [ "$2" -le 512 ]; then
-        QWEN_NVFP4_HICACHE_GB="$2"
+        QWEN_NVFP4_HICACHE_GB="$2"; HICACHE_EXPLICIT="1"
       else
         echo "Invalid --hicache-gb '$2' (expected integer 0..512 or auto)" >&2
         exit 1
@@ -309,7 +382,7 @@ while [ $# -gt 0 ]; do
       _eng="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
       case "$_eng" in
         v3|stock|prebuilt|source)
-          MODEL_ENGINE="$_eng"
+          MODEL_ENGINE="$_eng"; ENGINE_EXPLICIT="1"
           ;;
         *)
           echo "Unknown --engine '$2' (expected: v3, stock, prebuilt, or source)" >&2
@@ -329,11 +402,13 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --bench)
-      BENCH_ON="1"; shift ;;
+      BENCH_ON="1"; BENCH_EXPLICIT="1"; shift ;;
+    --no-bench)
+      BENCH_ON="0"; BENCH_CONCUR="0"; BENCH_EXPLICIT="1"; BENCH_CONCUR_EXPLICIT="1"; shift ;;
     --bench-concur)
       [ $# -ge 2 ] || { echo "Missing value for --bench-concur" >&2; exit 1; }
       if [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 1 ] && [ "$2" -le 32 ]; then
-        BENCH_ON="1"; BENCH_CONCUR="$2"
+        BENCH_ON="1"; BENCH_CONCUR="$2"; BENCH_EXPLICIT="1"; BENCH_CONCUR_EXPLICIT="1"
       else
         echo "Invalid --bench-concur '$2' (expected integer 1..32)" >&2
         exit 1
@@ -343,13 +418,13 @@ while [ $# -gt 0 ]; do
     --drafter)
       [ $# -ge 2 ] || { echo "Missing value for --drafter" >&2; exit 1; }
       case "$2" in
-        xs2|full|none) DS4_DRAFTER="$2" ;;
+        xs2|full|none) DS4_DRAFTER="$2"; DRAFTER_EXPLICIT="1" ;;
         *) echo "Unknown --drafter '$2' (expected: xs2, full, or none)" >&2; exit 1 ;;
       esac
       shift 2
       ;;
     --no-drafter)
-      DS4_DRAFTER="none"; shift ;;
+      DS4_DRAFTER="none"; DRAFTER_EXPLICIT="1"; shift ;;
     --ctx)
       [ $# -ge 2 ] || { echo "Missing value for --ctx" >&2; exit 1; }
       if [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ]; then
@@ -362,27 +437,56 @@ while [ $# -gt 0 ]; do
       ;;
     --port|-p)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
-      LOCAL_PORT="$2"; shift 2
+      if [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 1 ] && [ "$2" -le 65535 ]; then
+        LOCAL_PORT="$2"; PORT_EXPLICIT="1"
+      else
+        echo "Invalid --port '$2' (expected integer 1..65535)" >&2
+        exit 1
+      fi
+      shift 2
       ;;
     --session|-s)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       SESSION="$2"; SESSION_EXPLICIT="1"; shift 2
       ;;
-    --bg)           TUNNEL_MODE="--bg"; shift ;;
-    --no-wait)      WAIT_FOR_GPU="0"; shift ;;
-    --no-notify)    NOTIFY_ON="0"; shift ;;
+    --bg)           TUNNEL_MODE="--bg"; TUNNEL_EXPLICIT="1"; shift ;;
+    --fg)           TUNNEL_MODE="fg"; TUNNEL_EXPLICIT="1"; shift ;;
+    --wait)         WAIT_FOR_GPU="1"; WAIT_EXPLICIT="1"; shift ;;
+    --no-wait)      WAIT_FOR_GPU="0"; WAIT_EXPLICIT="1"; shift ;;
+    --notify)       NOTIFY_ON="1"; NOTIFY_EXPLICIT="1"; shift ;;
+    --no-notify)    NOTIFY_ON="0"; NOTIFY_EXPLICIT="1"; shift ;;
+    --no-preset|--no-presets|--defaults)
+      USE_PRESETS="0"; shift ;;
     --dry-run)      DRY_RUN="1"; shift ;;
     -h|--help)
       sed -n '2,/^set -euo pipefail$/{ /^set -euo pipefail$/d; p; }' "$0"
       exit 0
       ;;
     *)
-      if [ "$ACTION_MODE" != "launch" ] && [ "$SESSION_EXPLICIT" = "0" ] && [[ "$1" != -* ]]; then
+      if [ "$ACTION_MODE" = "settings" ] && [[ "$1" != -* ]]; then
+        if [ "$SETTINGS_SUBCMD" = "menu" ]; then
+          case "$1" in
+            show|view|list|dump) SETTINGS_SUBCMD="show" ;;
+            reset|clear)         SETTINGS_SUBCMD="reset" ;;
+            *) echo "Unknown settings subcommand '$1' (expected: show or reset)" >&2; exit 1 ;;
+          esac
+          shift
+        elif [ "$SETTINGS_SUBCMD" = "reset" ] && [ -z "$SETTINGS_TARGET" ]; then
+          case "$1" in
+            all|global|qwen4-nvfp4|qwen4|glm53|ds41) SETTINGS_TARGET="$1" ;;
+            *) echo "Unknown settings reset target '$1' (expected: all, global, qwen4-nvfp4, qwen4, glm53, or ds41)" >&2; exit 1 ;;
+          esac
+          shift
+        else
+          echo "Unexpected arg for settings: $1" >&2
+          exit 1
+        fi
+      elif [ "$ACTION_MODE" != "launch" ] && [ "$SESSION_EXPLICIT" = "0" ] && [[ "$1" != -* ]]; then
         SESSION="$1"; SESSION_EXPLICIT="1"
         shift
       elif _q="$(normalize_qwen_quant "$1" 2>/dev/null)"; then
         MODEL_FAMILY="qwen4"; MODEL_EXPLICIT="1"
-        QWEN_QUANT="$_q"
+        QWEN_QUANT="$_q"; QUANT_EXPLICIT="1"
         shift
       else
         echo "Unknown arg: $1 (try ./start.sh --help)" >&2
@@ -416,6 +520,655 @@ else
   C_RED=""
   C_MAGENTA=""
 fi
+
+# ---------------------------------------------------------------------------
+# 0. Settings & Per-Model Presets (~/.config/colab-serve/settings.json)
+# ---------------------------------------------------------------------------
+settings_display_path() {
+  local tilde='~'
+  case "$CONFIG_FILE" in
+    "$HOME"/*) printf '%s/%s' "$tilde" "${CONFIG_FILE#"$HOME"/}" ;;
+    *)         printf '%s' "$CONFIG_FILE" ;;
+  esac
+}
+
+settings_load_kv() {
+  local section="$1"
+  local family="${2:-}"
+  [ -f "$CONFIG_FILE" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  local out="" rc=0
+  out="$(python3 - "$CONFIG_FILE" "$section" "$family" <<'PY'
+import json, re, sys
+
+path, section, family = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise ValueError("root must be a JSON object")
+except FileNotFoundError:
+    sys.exit(0)
+except Exception as exc:
+    sys.stderr.write(f"invalid settings JSON ({path}): {exc}\n")
+    sys.exit(3)
+
+def emit(k, v):
+    s = str(v).replace("\r", "").replace("\n", "").strip()
+    if s != "":
+        print(f"{k}={s}")
+
+def as_bool(v):
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, (int, str)) and str(v).lower() in ("1", "true", "yes", "on"):
+        return "1"
+    if isinstance(v, (int, str)) and str(v).lower() in ("0", "false", "no", "off"):
+        return "0"
+    return None
+
+if section == "global":
+    g = data.get("global")
+    if not isinstance(g, dict):
+        sys.exit(0)
+    emitted = False
+    dm = g.get("default_model")
+    if dm in ("qwen4-nvfp4", "qwen4", "glm53", "ds41"):
+        emit("default_model", dm); emitted = True
+    port = g.get("port")
+    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+        emit("port", port); emitted = True
+    sess = g.get("session")
+    if isinstance(sess, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", sess):
+        emit("session", sess); emitted = True
+    tm = g.get("tunnel_mode")
+    if tm in ("fg", "bg", "--bg"):
+        emit("tunnel_mode", "--bg" if tm in ("bg", "--bg") else "fg"); emitted = True
+    for key in ("notify", "wait_for_gpu", "bench"):
+        if key in g:
+            b = as_bool(g[key])
+            if b is not None:
+                emit(key, b); emitted = True
+    bc = g.get("bench_concur")
+    if isinstance(bc, int) and not isinstance(bc, bool) and 0 <= bc <= 32:
+        emit("bench_concur", bc); emitted = True
+    go = g.get("gpu_order")
+    if isinstance(go, str):
+        toks = [t.upper() for t in go.split() if t.upper() in ("G4", "H100", "A100")]
+        if toks:
+            emit("gpu_order", " ".join(toks)); emitted = True
+    if emitted:
+        emit("loaded", "1")
+elif section == "model":
+    models = data.get("models")
+    if not isinstance(models, dict):
+        sys.exit(0)
+    m = models.get(family)
+    if not isinstance(m, dict) or not m:
+        sys.exit(0)
+    emit("has_preset", "1")
+    ctx = m.get("ctx")
+    if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
+        emit("ctx", ctx)
+    gpu = m.get("gpu")
+    if isinstance(gpu, str):
+        gl = gpu.lower()
+        gmap = {"auto": "auto", "g4": "G4", "h100": "H100", "a100": "A100"}
+        if gl in gmap:
+            emit("gpu", gmap[gl])
+    prof = m.get("profile")
+    if isinstance(prof, str) and prof in ("speed", "concur", "single", "prefill-fast"):
+        emit("profile", prof)
+    eng = m.get("engine")
+    if isinstance(eng, str) and eng in ("v3", "stock", "prebuilt", "source"):
+        emit("engine", eng)
+    par = m.get("parallel")
+    if isinstance(par, int) and not isinstance(par, bool) and 1 <= par <= 8:
+        emit("parallel", par)
+    kv = m.get("kv")
+    if isinstance(kv, str) and kv in ("auto", "bf16", "fp8_e4m3", "fp8_e5m2", "int8", "k8v4", "q8_0", "f16"):
+        emit("kv", kv)
+    if family == "qwen4-nvfp4":
+        spec = m.get("spec")
+        if spec in ("dflash", "nextn", "none"):
+            emit("spec", spec)
+        moe = m.get("moe_backend")
+        if moe in ("auto", "marlin", "flashinfer_cutlass"):
+            emit("moe_backend", moe)
+        hc = m.get("hicache_gb")
+        if hc == "auto":
+            emit("hicache_gb", "auto")
+        elif isinstance(hc, int) and not isinstance(hc, bool) and 0 <= hc <= 512:
+            emit("hicache_gb", hc)
+        elif isinstance(hc, str) and hc.isdigit() and 0 <= int(hc) <= 512:
+            emit("hicache_gb", int(hc))
+    elif family == "qwen4":
+        q = m.get("quant")
+        if q in ("q8_0", "q6_k", "q5_k_m", "q4_k_m", "iq4_xs", "iq3_s", "iq2_xs", "iq2_xxs"):
+            emit("quant", q)
+        r = m.get("reasoning")
+        if r in ("auto", "on", "off"):
+            emit("reasoning", r)
+        for bk in ("vision", "mtp"):
+            if bk in m:
+                b = as_bool(m[bk])
+                if b is not None:
+                    emit(bk, b)
+    elif family == "glm53":
+        tier = m.get("tier")
+        if str(tier) in ("2.51", "3.05", "4.05"):
+            emit("tier", str(tier))
+    elif family == "ds41":
+        dr = m.get("drafter")
+        if dr in ("xs2", "full", "none"):
+            emit("drafter", dr)
+PY
+)" || rc=$?
+
+  if [ "$rc" -eq 3 ]; then
+    if [ "$SETTINGS_CORRUPT_WARNED" = "0" ]; then
+      printf '  %s!%s Warning: ignoring corrupt settings file %s (using built-in defaults)\n' \
+        "$C_YELLOW" "$C_RESET" "$(settings_display_path)" >&2
+      SETTINGS_CORRUPT_WARNED="1"
+    fi
+    return 0
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out"
+  return 0
+}
+
+settings_has_model_preset() {
+  local family="$1"
+  local kv
+  kv="$(settings_load_kv model "$family")"
+  grep -q '^has_preset=1$' <<<"$kv"
+}
+
+settings_fmt_ctx_short() {
+  case "${1:-}" in
+    65536)   printf '64K' ;;
+    131072)  printf '131K' ;;
+    262144)  printf '262K' ;;
+    524288)  printf '524K' ;;
+    1048576) printf '1M' ;;
+    *)       printf '%s' "${1:-131K}" ;;
+  esac
+}
+
+settings_model_summary() {
+  local family="$1"
+  local mode="${2:-saved}"
+  if [ "$mode" = "effective" ]; then
+    case "$family" in
+      qwen4-nvfp4)
+        local _p="${MODEL_PROFILE:-speed}"
+        local _hc="hicache=off"
+        if [ "$QWEN_NVFP4_HICACHE_GB" = "auto" ]; then
+          _hc="hicache=auto"
+        elif [ "${QWEN_NVFP4_HICACHE_GB:-0}" != "0" ]; then
+          _hc="hicache=${QWEN_NVFP4_HICACHE_GB}GiB"
+        fi
+        printf 'G4 Blackwell · %s · %s ctx · %s · %s KV · %s' \
+          "$_p" "$(settings_fmt_ctx_short "$CTX")" "$QWEN_NVFP4_SPEC" "$QWEN_NVFP4_KV" "$_hc"
+        ;;
+      qwen4)
+        local _p="${MODEL_PROFILE:-speed}" _v="vision=on" _m="mtp=on"
+        [ "$QWEN_VISION" = "0" ] && _v="vision=off"
+        [ "$QWEN_MTP" = "0" ] && _m="mtp=off"
+        printf '%s GPU · %s · %s ctx · %s · %s · %s · %s KV' \
+          "${GPU_PREF:-auto}" "$QWEN_QUANT" "$(settings_fmt_ctx_short "$CTX")" "$_p" "$_v" "$_m" "$QWEN_KV"
+        ;;
+      glm53)
+        local _p="${MODEL_PROFILE:-single}" _e="${MODEL_ENGINE:-v3}"
+        printf '%s GPU · %s bpw · %s ctx · %s · %s · kv=%s' \
+          "${GPU_PREF:-G4}" "$GLM_TIER" "$(settings_fmt_ctx_short "$CTX")" "$_p" "$_e" "$GLM_KV"
+        ;;
+      ds41)
+        local _p="${MODEL_PROFILE:-single}"
+        printf '%s GPU · Mix-128G · drafter=%s · %s ctx · %s' \
+          "${GPU_PREF:-G4}" "$DS4_DRAFTER" "$(settings_fmt_ctx_short "$CTX")" "$_p"
+        ;;
+    esac
+    return 0
+  fi
+
+  # Summarize saved preset (from file) cleanly in a subshell
+  (
+    USE_PRESETS="1"
+    init_model_defaults "$family" "force"
+    apply_model_preset "$family" "force"
+    settings_model_summary "$family" "effective"
+  )
+}
+
+settings_global_summary() {
+  (
+    USE_PRESETS="1"
+    apply_global_settings "force"
+    local _dm="${DEFAULT_MODEL_SAVED:-qwen4-nvfp4}"
+    local _tm="fg"
+    [ "$TUNNEL_MODE" = "--bg" ] && _tm="bg"
+    local _nf="on"; [ "$NOTIFY_ON" = "0" ] && _nf="off"
+    local _wt="on"; [ "$WAIT_FOR_GPU" = "0" ] && _wt="off"
+    local _bn="off"
+    if [ "$BENCH_ON" = "1" ]; then
+      if [ "$BENCH_CONCUR" -gt 1 ]; then
+        _bn="on(x${BENCH_CONCUR})"
+      else
+        _bn="on"
+      fi
+    fi
+    printf 'default=%s · port=%s · session=%s · tunnel=%s · notify=%s · wait=%s · bench=%s' \
+      "$_dm" "$LOCAL_PORT" "$SESSION" "$_tm" "$_nf" "$_wt" "$_bn"
+  )
+}
+
+apply_global_settings() {
+  local force="${1:-}"
+  GLOBAL_SETTINGS_LOADED="0"
+  DEFAULT_MODEL_SAVED=""
+
+  if [ "$force" = "force" ] || [ "$PORT_EXPLICIT" = "0" ]; then LOCAL_PORT="18100"; fi
+  if [ "$force" = "force" ] || [ "$SESSION_EXPLICIT" = "0" ]; then SESSION="colab-g4"; fi
+  if [ "$force" = "force" ] || [ "$TUNNEL_EXPLICIT" = "0" ]; then TUNNEL_MODE="fg"; fi
+  if [ "$force" = "force" ] || [ "$WAIT_EXPLICIT" = "0" ]; then WAIT_FOR_GPU="1"; fi
+  if [ "$force" = "force" ] || { [ "$NOTIFY_EXPLICIT" = "0" ] && [ "$ENV_NOTIFY_SET" = "0" ]; }; then
+    NOTIFY_ON="${COLAB_NOTIFY:-1}"
+    [ "$force" = "force" ] && NOTIFY_ON="1"
+  fi
+  if [ "$force" = "force" ] || [ "$BENCH_EXPLICIT" = "0" ]; then BENCH_ON="0"; fi
+  if [ "$force" = "force" ] || [ "$BENCH_CONCUR_EXPLICIT" = "0" ]; then BENCH_CONCUR="0"; fi
+  if [ "$force" = "force" ] || [ "$ENV_GPU_ORDER_SET" = "0" ]; then
+    [ "$force" = "force" ] && COLAB_GPU_ORDER="G4 H100"
+  fi
+
+  if [ "$USE_PRESETS" != "1" ] && [ "$force" != "force" ]; then
+    return 0
+  fi
+
+  local kv _k _v
+  kv="$(settings_load_kv global)"
+  [ -n "$kv" ] || return 0
+
+  while IFS='=' read -r _k _v; do
+    [ -n "$_k" ] || continue
+    case "$_k" in
+      loaded) GLOBAL_SETTINGS_LOADED="1" ;;
+      default_model) DEFAULT_MODEL_SAVED="$_v" ;;
+      port)
+        if [ "$force" = "force" ] || [ "$PORT_EXPLICIT" = "0" ]; then LOCAL_PORT="$_v"; fi
+        ;;
+      session)
+        if [ "$force" = "force" ] || [ "$SESSION_EXPLICIT" = "0" ]; then SESSION="$_v"; fi
+        ;;
+      tunnel_mode)
+        if [ "$force" = "force" ] || [ "$TUNNEL_EXPLICIT" = "0" ]; then TUNNEL_MODE="$_v"; fi
+        ;;
+      notify)
+        if [ "$force" = "force" ] || { [ "$NOTIFY_EXPLICIT" = "0" ] && [ "$ENV_NOTIFY_SET" = "0" ]; }; then
+          NOTIFY_ON="$_v"
+        fi
+        ;;
+      wait_for_gpu)
+        if [ "$force" = "force" ] || [ "$WAIT_EXPLICIT" = "0" ]; then WAIT_FOR_GPU="$_v"; fi
+        ;;
+      bench)
+        if [ "$force" = "force" ] || [ "$BENCH_EXPLICIT" = "0" ]; then BENCH_ON="$_v"; fi
+        ;;
+      bench_concur)
+        if [ "$force" = "force" ] || [ "$BENCH_CONCUR_EXPLICIT" = "0" ]; then BENCH_CONCUR="$_v"; fi
+        ;;
+      gpu_order)
+        if [ "$force" = "force" ] || [ "$ENV_GPU_ORDER_SET" = "0" ]; then
+          COLAB_GPU_ORDER="$_v"
+        fi
+        ;;
+    esac
+  done <<< "$kv"
+}
+
+init_model_defaults() {
+  local family="$1"
+  local force="${2:-}"
+
+  if [ "$force" = "force" ] || [ "$PROFILE_EXPLICIT" = "0" ]; then MODEL_PROFILE=""; fi
+  if [ "$force" = "force" ] || [ "$ENGINE_EXPLICIT" = "0" ]; then MODEL_ENGINE=""; fi
+  if [ "$force" = "force" ] || [ "$PARALLEL_EXPLICIT" = "0" ]; then PARALLEL=""; fi
+  if [ "$force" = "force" ] || [ "$KV_EXPLICIT" = "0" ]; then
+    KV_ARG=""
+    QWEN_NVFP4_KV="bf16"
+    QWEN_KV="q8_0"
+    GLM_KV="auto"
+  fi
+  if [ "$force" = "force" ] || [ "$MOE_EXPLICIT" = "0" ]; then QWEN_NVFP4_MOE="auto"; fi
+  if [ "$force" = "force" ] || [ "$SPEC_EXPLICIT" = "0" ]; then QWEN_NVFP4_SPEC="dflash"; fi
+  if [ "$force" = "force" ] || [ "$HICACHE_EXPLICIT" = "0" ]; then QWEN_NVFP4_HICACHE_GB="0"; fi
+  if [ "$force" = "force" ] || [ "$QUANT_EXPLICIT" = "0" ]; then QWEN_QUANT="q8_0"; fi
+  if [ "$force" = "force" ] || [ "$REASONING_EXPLICIT" = "0" ]; then QWEN_REASONING="auto"; fi
+  if [ "$force" = "force" ] || [ "$VISION_EXPLICIT" = "0" ]; then QWEN_VISION="1"; fi
+  if [ "$force" = "force" ] || [ "$MTP_EXPLICIT" = "0" ]; then QWEN_MTP="1"; fi
+  if [ "$force" = "force" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then GLM_TIER="2.51"; fi
+  if [ "$force" = "force" ] || [ "$DRAFTER_EXPLICIT" = "0" ]; then DS4_DRAFTER="xs2"; fi
+
+  if [ "$force" = "force" ] || [ "$CTX_EXPLICIT" = "0" ]; then
+    if [ "$family" = "qwen4-nvfp4" ]; then
+      CTX="262144"
+    else
+      CTX="131072"
+    fi
+  fi
+  if [ "$force" = "force" ] || [ "$GPU_EXPLICIT" = "0" ]; then
+    if [ "$family" = "qwen4" ]; then
+      GPU_PREF="auto"
+    else
+      GPU_PREF="G4"
+    fi
+  fi
+}
+
+apply_model_preset() {
+  local family="$1"
+  local force="${2:-}"
+  PRESET_APPLIED="0"
+  if [ "$USE_PRESETS" != "1" ] && [ "$force" != "force" ]; then
+    return 0
+  fi
+
+  local kv _k _v
+  kv="$(settings_load_kv model "$family")"
+  [ -n "$kv" ] || return 0
+
+  while IFS='=' read -r _k _v; do
+    [ -n "$_k" ] || continue
+    case "$_k" in
+      has_preset) PRESET_APPLIED="1" ;;
+      ctx)
+        if [ "$force" = "force" ] || [ "$CTX_EXPLICIT" = "0" ]; then CTX="$_v"; fi
+        ;;
+      gpu)
+        if [ "$force" = "force" ] || [ "$GPU_EXPLICIT" = "0" ]; then GPU_PREF="$_v"; fi
+        ;;
+      profile)
+        if [ "$force" = "force" ] || [ "$PROFILE_EXPLICIT" = "0" ]; then MODEL_PROFILE="$_v"; fi
+        ;;
+      engine)
+        if [ "$force" = "force" ] || [ "$ENGINE_EXPLICIT" = "0" ]; then MODEL_ENGINE="$_v"; fi
+        ;;
+      parallel)
+        if [ "$force" = "force" ] || [ "$PARALLEL_EXPLICIT" = "0" ]; then PARALLEL="$_v"; fi
+        ;;
+      kv)
+        if [ "$force" = "force" ] || [ "$KV_EXPLICIT" = "0" ]; then
+          KV_ARG="$_v"
+          case "$family" in
+            qwen4-nvfp4) QWEN_NVFP4_KV="$_v" ;;
+            qwen4)       QWEN_KV="$_v" ;;
+            glm53)       GLM_KV="$_v" ;;
+          esac
+        fi
+        ;;
+      spec)
+        if [ "$force" = "force" ] || [ "$SPEC_EXPLICIT" = "0" ]; then QWEN_NVFP4_SPEC="$_v"; fi
+        ;;
+      moe_backend)
+        if [ "$force" = "force" ] || [ "$MOE_EXPLICIT" = "0" ]; then QWEN_NVFP4_MOE="$_v"; fi
+        ;;
+      hicache_gb)
+        if [ "$force" = "force" ] || [ "$HICACHE_EXPLICIT" = "0" ]; then QWEN_NVFP4_HICACHE_GB="$_v"; fi
+        ;;
+      quant)
+        if [ "$force" = "force" ] || [ "$QUANT_EXPLICIT" = "0" ]; then QWEN_QUANT="$_v"; fi
+        ;;
+      reasoning)
+        if [ "$force" = "force" ] || [ "$REASONING_EXPLICIT" = "0" ]; then QWEN_REASONING="$_v"; fi
+        ;;
+      vision)
+        if [ "$force" = "force" ] || [ "$VISION_EXPLICIT" = "0" ]; then QWEN_VISION="$_v"; fi
+        ;;
+      mtp)
+        if [ "$force" = "force" ] || [ "$MTP_EXPLICIT" = "0" ]; then QWEN_MTP="$_v"; fi
+        ;;
+      tier)
+        if [ "$force" = "force" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then GLM_TIER="$_v"; fi
+        ;;
+      drafter)
+        if [ "$force" = "force" ] || [ "$DRAFTER_EXPLICIT" = "0" ]; then DS4_DRAFTER="$_v"; fi
+        ;;
+    esac
+  done <<< "$kv"
+}
+
+save_global_settings() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '  %s✗%s python3 is required to save settings.\n' "$C_RED" "$C_RESET" >&2
+    return 1
+  fi
+  local _tm="fg"
+  [ "$TUNNEL_MODE" = "--bg" ] && _tm="bg"
+  python3 - "$CONFIG_FILE" \
+    "${DEFAULT_MODEL_SAVED:-qwen4-nvfp4}" \
+    "$LOCAL_PORT" \
+    "$SESSION" \
+    "$_tm" \
+    "$NOTIFY_ON" \
+    "$WAIT_FOR_GPU" \
+    "$BENCH_ON" \
+    "$BENCH_CONCUR" \
+    "${COLAB_GPU_ORDER:-G4 H100}" <<'PY'
+import json, os, sys, tempfile
+
+path, def_model, port, sess, tmode, notify, wait_gpu, bench, bench_c, gpu_order = sys.argv[1:11]
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+
+data["version"] = 1
+data["global"] = {
+    "default_model": def_model,
+    "port": int(port),
+    "session": sess,
+    "tunnel_mode": tmode,
+    "notify": notify == "1",
+    "wait_for_gpu": wait_gpu == "1",
+    "bench": bench == "1",
+    "bench_concur": int(bench_c),
+    "gpu_order": gpu_order,
+}
+if not isinstance(data.get("models"), dict):
+    data["models"] = {}
+
+parent = os.path.dirname(os.path.abspath(path))
+os.makedirs(parent, exist_ok=True)
+fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+}
+
+save_model_preset() {
+  local family="$1"
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '  %s✗%s python3 is required to save presets.\n' "$C_RED" "$C_RESET" >&2
+    return 1
+  fi
+  python3 - "$CONFIG_FILE" "$family" \
+    "$CTX" "$GPU_PREF" "$MODEL_PROFILE" "$MODEL_ENGINE" "$PARALLEL" \
+    "$QWEN_NVFP4_SPEC" "$QWEN_NVFP4_KV" "$QWEN_NVFP4_MOE" "$QWEN_NVFP4_HICACHE_GB" \
+    "$QWEN_QUANT" "$QWEN_REASONING" "$QWEN_VISION" "$QWEN_MTP" "$QWEN_KV" \
+    "$GLM_TIER" "$GLM_KV" "$DS4_DRAFTER" <<'PY'
+import json, os, sys, tempfile
+
+(
+    path, family,
+    ctx, gpu, profile, engine, parallel,
+    nv_spec, nv_kv, nv_moe, nv_hc,
+    q_quant, q_reas, q_vis, q_mtp, q_kv,
+    glm_tier, glm_kv, ds4_draft,
+) = sys.argv[1:20]
+
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+
+data["version"] = 1
+if not isinstance(data.get("global"), dict):
+    data["global"] = {}
+if not isinstance(data.get("models"), dict):
+    data["models"] = {}
+
+entry = {}
+if family == "qwen4-nvfp4":
+    entry = {
+        "profile": profile or "speed",
+        "spec": nv_spec or "dflash",
+        "ctx": int(ctx),
+        "kv": nv_kv or "bf16",
+        "moe_backend": nv_moe or "auto",
+        "hicache_gb": "auto" if nv_hc == "auto" else int(nv_hc or 0),
+    }
+elif family == "qwen4":
+    entry = {
+        "quant": q_quant or "q8_0",
+        "ctx": int(ctx),
+        "reasoning": q_reas or "auto",
+        "vision": q_vis != "0",
+        "mtp": q_mtp != "0",
+        "profile": profile or "speed",
+        "engine": engine or "prebuilt",
+        "kv": q_kv or "q8_0",
+        "gpu": gpu or "auto",
+    }
+    if parallel.isdigit():
+        entry["parallel"] = int(parallel)
+elif family == "glm53":
+    entry = {
+        "tier": glm_tier or "2.51",
+        "ctx": int(ctx),
+        "profile": profile or "single",
+        "engine": engine or "v3",
+        "kv": glm_kv or "auto",
+        "gpu": gpu or "G4",
+    }
+    if parallel.isdigit():
+        entry["parallel"] = int(parallel)
+elif family == "ds41":
+    entry = {
+        "drafter": ds4_draft or "xs2",
+        "ctx": int(ctx),
+        "profile": profile or "single",
+        "gpu": gpu or "G4",
+    }
+    if parallel.isdigit():
+        entry["parallel"] = int(parallel)
+
+data["models"][family] = entry
+
+parent = os.path.dirname(os.path.abspath(path))
+os.makedirs(parent, exist_ok=True)
+fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+}
+
+reset_settings_target() {
+  local target="$1"
+  if [ "$target" = "all" ]; then
+    rm -f "$CONFIG_FILE"
+    printf '  %s✓%s Reset all settings & presets (%s removed).\n' "$C_GREEN" "$C_RESET" "$(settings_display_path)"
+    return 0
+  fi
+  if [ ! -f "$CONFIG_FILE" ]; then
+    printf '  %s·%s No saved settings file found (%s); already on built-in defaults.\n' "$C_DIM" "$C_RESET" "$(settings_display_path)"
+    return 0
+  fi
+  python3 - "$CONFIG_FILE" "$target" <<'PY'
+import json, os, sys, tempfile
+
+path, target = sys.argv[1], sys.argv[2]
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        data = {}
+except Exception:
+    os.unlink(path)
+    sys.exit(0)
+
+if target == "global":
+    data.pop("global", None)
+elif isinstance(data.get("models"), dict):
+    data["models"].pop(target, None)
+
+has_global = isinstance(data.get("global"), dict) and len(data["global"]) > 0
+has_models = isinstance(data.get("models"), dict) and len(data["models"]) > 0
+if not has_global and not has_models:
+    os.unlink(path)
+    sys.exit(0)
+
+parent = os.path.dirname(os.path.abspath(path))
+fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp", dir=parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
+PY
+  printf '  %s✓%s Reset %s preset to built-in defaults.\n' "$C_GREEN" "$C_RESET" "$target"
+}
+
+show_settings_json() {
+  printf '\n  %sConfig File:%s %s\n' "$C_DIM" "$C_RESET" "$(settings_display_path)"
+  if [ ! -f "$CONFIG_FILE" ]; then
+    printf '  %s(no settings saved yet — using built-in defaults)%s\n\n' "$C_DIM" "$C_RESET"
+    return 0
+  fi
+  printf '\n'
+  cat "$CONFIG_FILE"
+  printf '\n'
+}
+
+apply_global_settings
 
 # ---------------------------------------------------------------------------
 # 1. Always show Google Colab account email & compute-unit balance first
@@ -724,6 +1477,626 @@ prompt_read() {
   printf -v "$__var" '%s' "$reply"
 }
 
+prompt_model_options() {
+  local family="$1"
+  local mode="${2:-launch}"
+  local ask_all="0"
+  [ "$mode" = "settings" ] && ask_all="1"
+
+  if [ "$family" = "qwen4" ]; then
+    if [ "$ask_all" = "1" ] || [ "$QUANT_EXPLICIT" = "0" ]; then
+      printf '\n  %sQwen4-35B-A3B Uncensored Quantization%s %s(all fit 100%% in G4 96 GB & H100 80 GB)%s\n' \
+        "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+      printf '    %s1)%s %-10s %s60.0 GB (2 parts) · 91.60%% top-1 · Highest fidelity%s\n' "$C_CYAN" "$C_RESET" "Q8_0" "$C_DIM" "$C_RESET"
+      printf '    %s2)%s %-10s %s54.1 GB (2 parts) · 91.54%% top-1 · Near-lossless%s\n' "$C_CYAN" "$C_RESET" "AD-Q6_K" "$C_DIM" "$C_RESET"
+      printf '    %s3)%s %-10s %s43.7 GB (1 file)  · 91.26%% top-1 · Balanced high quality%s\n' "$C_CYAN" "$C_RESET" "AD-Q5_K_M" "$C_DIM" "$C_RESET"
+      printf '    %s4)%s %-10s %s38.6 GB (1 file)  · 90.52%% top-1 · Fast download%s\n' "$C_CYAN" "$C_RESET" "AD-Q4_K_M" "$C_DIM" "$C_RESET"
+      printf '    %s5)%s %-10s %s35.4 GB (1 file)  · 89.97%% top-1 · Compact 4-bit%s\n' "$C_CYAN" "$C_RESET" "AD-IQ4_XS" "$C_DIM" "$C_RESET"
+      printf '    %s6)%s %-10s %s31.1 GB (1 file)  · 88.00%% top-1 · Compact 3-bit%s\n' "$C_CYAN" "$C_RESET" "AD-IQ3_S" "$C_DIM" "$C_RESET"
+      printf '    %s7)%s %-10s %s24.2 GB (1 file)  · 79.62%% top-1 · 0/20 EN & XSTest refusals%s\n' "$C_CYAN" "$C_RESET" "AD-IQ2_XS" "$C_DIM" "$C_RESET"
+      printf '    %s8)%s %-10s %s23.1 GB (1 file)  · 76.79%% top-1 · Smallest%s\n\n' "$C_CYAN" "$C_RESET" "AD-IQ2_XXS" "$C_DIM" "$C_RESET"
+
+      local qdef="1"
+      case "$QWEN_QUANT" in
+        q8_0) qdef="1" ;; q6_k) qdef="2" ;; q5_k_m) qdef="3" ;; q4_k_m) qdef="4" ;;
+        iq4_xs) qdef="5" ;; iq3_s) qdef="6" ;; iq2_xs) qdef="7" ;; iq2_xxs) qdef="8" ;;
+      esac
+      local qchoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}Quant [1-8, default ${qdef} (${QWEN_QUANT})]:${C_RESET} " qchoice
+        qchoice="${qchoice:-$qdef}"
+        case "$qchoice" in
+          1) QWEN_QUANT="q8_0"; break ;;
+          2) QWEN_QUANT="q6_k"; break ;;
+          3) QWEN_QUANT="q5_k_m"; break ;;
+          4) QWEN_QUANT="q4_k_m"; break ;;
+          5) QWEN_QUANT="iq4_xs"; break ;;
+          6) QWEN_QUANT="iq3_s"; break ;;
+          7) QWEN_QUANT="iq2_xs"; break ;;
+          8) QWEN_QUANT="iq2_xxs"; break ;;
+          *)
+            if _q="$(normalize_qwen_quant "$qchoice" 2>/dev/null)"; then
+              QWEN_QUANT="$_q"; break
+            fi
+            printf '  %sInvalid choice.%s Enter 1-8.\n' "$C_YELLOW" "$C_RESET"
+            ;;
+        esac
+      done
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$CTX_EXPLICIT" = "0" ]; then
+      local cchoice=""
+      prompt_read "  ${C_BOLD}Context [1=131K, 2=262K, 3=524K, 4=64K, default $(settings_fmt_ctx_short "$CTX")]:${C_RESET} " cchoice
+      if [ -n "$cchoice" ]; then
+        case "$cchoice" in
+          1|131k|131K|131072) CTX="131072" ;;
+          2|262k|262K|262144) CTX="262144" ;;
+          3|524k|524K|524288) CTX="524288" ;;
+          4|64k|64K|65536)    CTX="65536" ;;
+          [0-9]*)             CTX="$cchoice" ;;
+        esac
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$REASONING_EXPLICIT" = "0" ]; then
+      local rchoice=""
+      prompt_read "  ${C_BOLD}Reasoning / Thinking [1=auto, 2=on, 3=off, default ${QWEN_REASONING}]:${C_RESET} " rchoice
+      if [ -n "$rchoice" ]; then
+        case "$rchoice" in
+          1|auto) QWEN_REASONING="auto" ;;
+          2|on)   QWEN_REASONING="on" ;;
+          3|off)  QWEN_REASONING="off" ;;
+        esac
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$VISION_EXPLICIT" = "0" ]; then
+      local vhint="Y/n"
+      [ "$QWEN_VISION" = "0" ] && vhint="y/N"
+      local vchoice=""
+      prompt_read "  ${C_BOLD}Vision projector mmproj BF16 (+0.9 GB) [${vhint}]:${C_RESET} " vchoice
+      if [ -n "$vchoice" ]; then
+        case "$vchoice" in
+          n|N|no|NO|off|0) QWEN_VISION="0" ;;
+          *)               QWEN_VISION="1" ;;
+        esac
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ]; then
+      local mhint="Y/n"
+      [ "$QWEN_MTP" = "0" ] && mhint="y/N"
+      local mchoice=""
+      prompt_read "  ${C_BOLD}Built-in MTP speculative decoding [${mhint}]:${C_RESET} " mchoice
+      if [ -n "$mchoice" ]; then
+        case "$mchoice" in
+          n|N|no|NO|off|0) QWEN_MTP="0" ;;
+          *)               QWEN_MTP="1" ;;
+        esac
+      fi
+
+      local pdef="${MODEL_PROFILE:-speed}"
+      local pchoice=""
+      prompt_read "  ${C_BOLD}Profile [1=speed (4 slots), 2=concur (8 slots), default ${pdef}]:${C_RESET} " pchoice
+      if [ -n "$pchoice" ]; then
+        case "$pchoice" in
+          2|concur) MODEL_PROFILE="concur" ;;
+          *)        MODEL_PROFILE="speed" ;;
+        esac
+      else
+        MODEL_PROFILE="$pdef"
+      fi
+
+      local kchoice=""
+      prompt_read "  ${C_BOLD}KV cache dtype [1=q8_0, 2=bf16, 3=f16, default ${QWEN_KV}]:${C_RESET} " kchoice
+      if [ -n "$kchoice" ]; then
+        case "$kchoice" in
+          2|bf16) QWEN_KV="bf16"; KV_ARG="bf16" ;;
+          3|f16)  QWEN_KV="f16"; KV_ARG="f16" ;;
+          *)      QWEN_KV="q8_0"; KV_ARG="q8_0" ;;
+        esac
+      fi
+    fi
+
+  elif [ "$family" = "glm53" ]; then
+    if [ "$ask_all" = "1" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then
+      printf '\n  %sGLM-5.3-Flash Uncensored Quantization Tier%s\n' "$C_BOLD" "$C_RESET"
+      printf '    %s1)%s 2.51 bpw  %s98.1 GiB · ~102 tok/s · Speed pick%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      printf '    %s2)%s 3.05 bpw %s117.5 GiB · ~89–95 tok/s · Balanced%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      printf '    %s3)%s 4.05 bpw %s153.8 GiB · ~72 tok/s · Q4-class quality%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+
+      local tchoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}Tier [1-3, default ${GLM_TIER} bpw]:${C_RESET} " tchoice
+        if [ -z "$tchoice" ]; then
+          break
+        fi
+        case "$tchoice" in
+          1|2.51) GLM_TIER="2.51"; break ;;
+          2|3.05) GLM_TIER="3.05"; break ;;
+          3|4.05) GLM_TIER="4.05"; break ;;
+          *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+      done
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$CTX_EXPLICIT" = "0" ]; then
+      local cchoice=""
+      prompt_read "  ${C_BOLD}Context [1=131K, 2=262K, default $(settings_fmt_ctx_short "$CTX")]:${C_RESET} " cchoice
+      if [ -n "$cchoice" ]; then
+        case "$cchoice" in
+          2|262k|262K|262144) CTX="262144" ;;
+          1|131k|131K|131072) CTX="131072" ;;
+        esac
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$PROFILE_EXPLICIT" = "0" ]; then
+      local pdef="${MODEL_PROFILE:-single}"
+      local pchoice=""
+      prompt_read "  ${C_BOLD}Profile [1=single, 2=concur (8 agents), 3=prefill-fast, default ${pdef}]:${C_RESET} " pchoice
+      if [ -n "$pchoice" ]; then
+        case "$pchoice" in
+          2|concur)       MODEL_PROFILE="concur" ;;
+          3|prefill-fast) MODEL_PROFILE="prefill-fast" ;;
+          *)              MODEL_PROFILE="single" ;;
+        esac
+      else
+        MODEL_PROFILE="$pdef"
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ]; then
+      local edef="${MODEL_ENGINE:-v3}"
+      local echoice=""
+      prompt_read "  ${C_BOLD}Engine [1=v3 (Maxrio9), 2=stock, default ${edef}]:${C_RESET} " echoice
+      if [ -n "$echoice" ]; then
+        case "$echoice" in
+          2|stock) MODEL_ENGINE="stock" ;;
+          *)       MODEL_ENGINE="v3" ;;
+        esac
+      else
+        MODEL_ENGINE="$edef"
+      fi
+
+      local kchoice=""
+      prompt_read "  ${C_BOLD}KV cache [1=auto, 2=int8, 3=k8v4, default ${GLM_KV}]:${C_RESET} " kchoice
+      if [ -n "$kchoice" ]; then
+        case "$kchoice" in
+          2|int8) GLM_KV="int8"; KV_ARG="int8" ;;
+          3|k8v4) GLM_KV="k8v4"; KV_ARG="k8v4" ;;
+          *)      GLM_KV="auto"; KV_ARG="auto" ;;
+        esac
+      fi
+    fi
+
+  elif [ "$family" = "ds41" ]; then
+    if [ "$ask_all" = "1" ] || [ "$DRAFTER_EXPLICIT" = "0" ]; then
+      printf '\n  %sDeepSeek-V4.1-Flash Abliterated DSpark Drafter%s\n' "$C_BOLD" "$C_RESET"
+      printf '    %s1)%s xs2   %s4.25 GB · Fast speculative decoding%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      printf '    %s2)%s full  %s7.97 GB · Full DSpark drafter%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      printf '    %s3)%s none  %sDisabled%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+
+      local dchoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}Drafter [1-3, default ${DS4_DRAFTER}]:${C_RESET} " dchoice
+        if [ -z "$dchoice" ]; then
+          break
+        fi
+        case "$dchoice" in
+          1|xs2)  DS4_DRAFTER="xs2"; break ;;
+          2|full) DS4_DRAFTER="full"; break ;;
+          3|none) DS4_DRAFTER="none"; break ;;
+          *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+      done
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$CTX_EXPLICIT" = "0" ]; then
+      local cchoice=""
+      prompt_read "  ${C_BOLD}Context [1=131K, 2=262K, default $(settings_fmt_ctx_short "$CTX")]:${C_RESET} " cchoice
+      if [ -n "$cchoice" ]; then
+        case "$cchoice" in
+          2|262k|262K|262144) CTX="262144" ;;
+          1|131k|131K|131072) CTX="131072" ;;
+        esac
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$PROFILE_EXPLICIT" = "0" ]; then
+      local pdef="${MODEL_PROFILE:-single}"
+      local pchoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}Profile [1=single, 2=concur (parallel=4, SLOT_KEEP=1), default ${pdef}]:${C_RESET} " pchoice
+        if [ -z "$pchoice" ]; then
+          MODEL_PROFILE="$pdef"; break
+        fi
+        case "$pchoice" in
+          1|single) MODEL_PROFILE="single"; break ;;
+          2|concur) MODEL_PROFILE="concur"; break ;;
+          *) printf '  %sInvalid choice.%s Enter 1 or 2.\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+      done
+    fi
+
+  elif [ "$family" = "qwen4-nvfp4" ]; then
+    printf '\n  %sQwen4-35B-A3B Uncensored NVFP4 (SGLang, Blackwell G4)%s\n' "$C_BOLD" "$C_RESET"
+
+    if [ "$ask_all" = "1" ] || [ "$SPEC_EXPLICIT" = "0" ]; then
+      local schoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}Speculative decoding [1=dflash, 2=nextn, 3=none, default ${QWEN_NVFP4_SPEC}]:${C_RESET} " schoice
+        if [ -z "$schoice" ]; then
+          break
+        fi
+        case "$schoice" in
+          1|dflash|dflash2) QWEN_NVFP4_SPEC="dflash"; break ;;
+          2|nextn|mtp)      QWEN_NVFP4_SPEC="nextn"; break ;;
+          3|none|off)       QWEN_NVFP4_SPEC="none"; break ;;
+          *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+      done
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$CTX_EXPLICIT" = "0" ]; then
+      local cchoice=""
+      prompt_read "  ${C_BOLD}Context [1=262K, 2=131K, 3=524K, 4=1M, default $(settings_fmt_ctx_short "$CTX")]:${C_RESET} " cchoice
+      if [ -n "$cchoice" ]; then
+        case "$cchoice" in
+          1|262k|262K|262144)  CTX="262144" ;;
+          2|131k|131K|131072)  CTX="131072" ;;
+          3|524k|524K|524288)  CTX="524288" ;;
+          4|1m|1M|1048576)     CTX="1048576" ;;
+          [0-9]*)              CTX="$cchoice" ;;
+        esac
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$KV_EXPLICIT" = "0" ]; then
+      local kchoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}KV cache dtype [1=bf16 (lossless), 2=fp8_e4m3, default ${QWEN_NVFP4_KV}]:${C_RESET} " kchoice
+        if [ -z "$kchoice" ]; then
+          KV_ARG="$QWEN_NVFP4_KV"; break
+        fi
+        case "$kchoice" in
+          1|bf16)          QWEN_NVFP4_KV="bf16"; KV_ARG="bf16"; break ;;
+          2|fp8|fp8_e4m3)  QWEN_NVFP4_KV="fp8_e4m3"; KV_ARG="fp8_e4m3"; break ;;
+          fp8_e5m2)        QWEN_NVFP4_KV="fp8_e5m2"; KV_ARG="fp8_e5m2"; break ;;
+          *) printf '  %sInvalid choice.%s Enter 1 or 2.\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+      done
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$PROFILE_EXPLICIT" = "0" ]; then
+      local pdef="${MODEL_PROFILE:-speed}"
+      local pchoice=""
+      prompt_read "  ${C_BOLD}Profile [1=speed (Marlin, 1-8 agents), 2=concur (flashinfer_cutlass, 8-32 agents), default ${pdef}]:${C_RESET} " pchoice
+      if [ -n "$pchoice" ]; then
+        case "$pchoice" in
+          2|concur) MODEL_PROFILE="concur" ;;
+          *)        MODEL_PROFILE="speed" ;;
+        esac
+      else
+        MODEL_PROFILE="$pdef"
+      fi
+    fi
+
+    if [ "$ask_all" = "1" ] || [ "$HICACHE_EXPLICIT" = "0" ]; then
+      local hdef="off"
+      if [ "$QWEN_NVFP4_HICACHE_GB" = "auto" ]; then
+        hdef="auto"
+      elif [ "${QWEN_NVFP4_HICACHE_GB:-0}" != "0" ]; then
+        hdef="${QWEN_NVFP4_HICACHE_GB}GiB"
+      fi
+      local hchoice=""
+      prompt_read "  ${C_BOLD}CPU RAM L2 HiCache [1=off, 2=auto (up to 120 GiB RAM), or GB, default ${hdef}]:${C_RESET} " hchoice
+      if [ -n "$hchoice" ]; then
+        case "$hchoice" in
+          1|off|no|n|N|0) QWEN_NVFP4_HICACHE_GB="0" ;;
+          2|auto|on|y|Y)  QWEN_NVFP4_HICACHE_GB="auto" ;;
+          *)
+            if [[ "$hchoice" =~ ^[0-9]+$ ]] && [ "$hchoice" -ge 8 ] && [ "$hchoice" -le 512 ]; then
+              QWEN_NVFP4_HICACHE_GB="$hchoice"
+            else
+              QWEN_NVFP4_HICACHE_GB="0"
+            fi
+            ;;
+        esac
+      fi
+    fi
+  fi
+
+  if [ "$ask_all" = "1" ] || [ "$GPU_EXPLICIT" = "0" ]; then
+    if [ "$family" = "qwen4-nvfp4" ]; then
+      GPU_PREF="G4"
+      printf '  %sGPU:%s G4 RTX PRO 6000 96 GB Blackwell %s(required for NVFP4)%s\n' \
+        "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+    else
+      local gprompt
+      if [ "$family" = "qwen4" ]; then
+        gprompt="  ${C_BOLD}GPU [1=Auto G4→H100, 2=G4 96GB, 3=H100 80GB, 4=A100, default ${GPU_PREF}]:${C_RESET} "
+      else
+        gprompt="  ${C_BOLD}GPU [1=Auto G4→H100, 2=G4 96GB, 3=H100 80GB, default ${GPU_PREF}]:${C_RESET} "
+      fi
+      local gchoice=""
+      prompt_read "$gprompt" gchoice
+      if [ -n "$gchoice" ]; then
+        case "$gchoice" in
+          1|auto|any)  GPU_PREF="auto" ;;
+          2|g4|G4)     GPU_PREF="G4" ;;
+          3|h100|H100) GPU_PREF="H100" ;;
+          4|a100|A100) GPU_PREF="A100" ;;
+        esac
+      fi
+    fi
+  fi
+}
+
+edit_global_settings_interactive() {
+  (
+    USE_PRESETS="1"
+    apply_global_settings "force"
+
+    printf '\n  %sGlobal Defaults%s %s(press Enter to keep current value)%s\n' "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+
+    local dm_cur="${DEFAULT_MODEL_SAVED:-qwen4-nvfp4}"
+    local dm_in=""
+    prompt_read "  ${C_BOLD}Default model [1=qwen4-nvfp4, 2=qwen4, 3=glm53, 4=ds41, default ${dm_cur}]:${C_RESET} " dm_in
+    case "$dm_in" in
+      1|qwen4-nvfp4) DEFAULT_MODEL_SAVED="qwen4-nvfp4" ;;
+      2|qwen4)       DEFAULT_MODEL_SAVED="qwen4" ;;
+      3|glm53)       DEFAULT_MODEL_SAVED="glm53" ;;
+      4|ds41)        DEFAULT_MODEL_SAVED="ds41" ;;
+      "")            DEFAULT_MODEL_SAVED="$dm_cur" ;;
+    esac
+
+    local p_in=""
+    while true; do
+      prompt_read "  ${C_BOLD}Local API port [1-65535, default ${LOCAL_PORT}]:${C_RESET} " p_in
+      if [ -z "$p_in" ]; then break; fi
+      if [[ "$p_in" =~ ^[0-9]+$ ]] && [ "$p_in" -ge 1 ] && [ "$p_in" -le 65535 ]; then
+        LOCAL_PORT="$p_in"; break
+      fi
+      printf '  %sInvalid port.%s Enter an integer 1-65535.\n' "$C_YELLOW" "$C_RESET"
+    done
+
+    local s_in=""
+    while true; do
+      prompt_read "  ${C_BOLD}Colab session name [default ${SESSION}]:${C_RESET} " s_in
+      if [ -z "$s_in" ]; then break; fi
+      if [[ "$s_in" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        SESSION="$s_in"; break
+      fi
+      printf '  %sInvalid session name.%s Use letters, digits, ., _, or -.\n' "$C_YELLOW" "$C_RESET"
+    done
+
+    local tm_cur="fg"; [ "$TUNNEL_MODE" = "--bg" ] && tm_cur="bg"
+    local tm_in=""
+    prompt_read "  ${C_BOLD}Tunnel mode [1=fg, 2=bg, default ${tm_cur}]:${C_RESET} " tm_in
+    case "$tm_in" in
+      2|bg|--bg) TUNNEL_MODE="--bg" ;;
+      1|fg)      TUNNEL_MODE="fg" ;;
+    esac
+
+    local nh="Y/n"; [ "$NOTIFY_ON" = "0" ] && nh="y/N"
+    local n_in=""
+    prompt_read "  ${C_BOLD}macOS desktop notifications [${nh}]:${C_RESET} " n_in
+    if [ -n "$n_in" ]; then
+      case "$n_in" in
+        n|N|no|NO|off|0) NOTIFY_ON="0" ;;
+        *)               NOTIFY_ON="1" ;;
+      esac
+    fi
+
+    local wh="Y/n"; [ "$WAIT_FOR_GPU" = "0" ] && wh="y/N"
+    local w_in=""
+    prompt_read "  ${C_BOLD}Auto-retry when GPU is busy [${wh}]:${C_RESET} " w_in
+    if [ -n "$w_in" ]; then
+      case "$w_in" in
+        n|N|no|NO|off|0) WAIT_FOR_GPU="0" ;;
+        *)               WAIT_FOR_GPU="1" ;;
+      esac
+    fi
+
+    local bh="y/N"; [ "$BENCH_ON" = "1" ] && bh="Y/n"
+    local b_in=""
+    prompt_read "  ${C_BOLD}Auto smoke benchmark after startup [${bh}]:${C_RESET} " b_in
+    if [ -n "$b_in" ]; then
+      case "$b_in" in
+        y|Y|yes|YES|on|1) BENCH_ON="1" ;;
+        *)                BENCH_ON="0"; BENCH_CONCUR="0" ;;
+      esac
+    fi
+    if [ "$BENCH_ON" = "1" ]; then
+      local bc_in=""
+      prompt_read "  ${C_BOLD}Concurrent benchmark burst streams [0=auto/solo, 1-32, default ${BENCH_CONCUR}]:${C_RESET} " bc_in
+      if [[ "$bc_in" =~ ^[0-9]+$ ]] && [ "$bc_in" -le 32 ]; then
+        BENCH_CONCUR="$bc_in"
+      fi
+    fi
+
+    local go_cur="${COLAB_GPU_ORDER:-G4 H100}"
+    local go_in=""
+    prompt_read "  ${C_BOLD}Auto GPU fallback order [e.g. 'G4 H100', default '${go_cur}']:${C_RESET} " go_in
+    if [ -n "$go_in" ]; then
+      local _go_norm
+      _go_norm="$(printf '%s' "$go_in" | tr '[:lower:]' '[:upper:]' | tr -s ' ')"
+      COLAB_GPU_ORDER="$_go_norm"
+    else
+      COLAB_GPU_ORDER="$go_cur"
+    fi
+
+    save_global_settings
+    printf '\n  %s✓%s Saved global defaults to %s\n' "$C_GREEN" "$C_RESET" "$(settings_display_path)"
+  )
+}
+
+edit_model_preset_interactive() {
+  local family="$1"
+  (
+    USE_PRESETS="1"
+    init_model_defaults "$family" "force"
+    apply_model_preset "$family" "force"
+    prompt_model_options "$family" "settings"
+    save_model_preset "$family"
+    printf '\n  %s✓%s Saved %s preset to %s\n' "$C_GREEN" "$C_RESET" "$family" "$(settings_display_path)"
+  )
+}
+
+run_settings_menu() {
+  local standalone="${1:-0}"
+  local back_lbl="Back to launcher"
+  [ "$standalone" = "1" ] && back_lbl="Done"
+
+  while true; do
+    local g_sum m1_tag m2_tag m3_tag m4_tag
+    g_sum="$(settings_global_summary)"
+    if settings_has_model_preset "qwen4-nvfp4"; then
+      m1_tag="${C_GREEN}[saved]${C_RESET} ${C_DIM}$(settings_model_summary qwen4-nvfp4)${C_RESET}"
+    else
+      m1_tag="${C_DIM}[built-in defaults]${C_RESET}"
+    fi
+    if settings_has_model_preset "qwen4"; then
+      m2_tag="${C_GREEN}[saved]${C_RESET} ${C_DIM}$(settings_model_summary qwen4)${C_RESET}"
+    else
+      m2_tag="${C_DIM}[built-in defaults]${C_RESET}"
+    fi
+    if settings_has_model_preset "glm53"; then
+      m3_tag="${C_GREEN}[saved]${C_RESET} ${C_DIM}$(settings_model_summary glm53)${C_RESET}"
+    else
+      m3_tag="${C_DIM}[built-in defaults]${C_RESET}"
+    fi
+    if settings_has_model_preset "ds41"; then
+      m4_tag="${C_GREEN}[saved]${C_RESET} ${C_DIM}$(settings_model_summary ds41)${C_RESET}"
+    else
+      m4_tag="${C_DIM}[built-in defaults]${C_RESET}"
+    fi
+
+    printf '\n'
+    printf '%s╭──────────────────────────────────────────────────────────────────────╮%s\n' "$C_CYAN" "$C_RESET"
+    printf '%s│%s  %sSettings & Per-Model Presets%s                                        %s│%s\n' \
+      "$C_CYAN" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_CYAN" "$C_RESET"
+    printf '%s╰──────────────────────────────────────────────────────────────────────╯%s\n' "$C_CYAN" "$C_RESET"
+    printf '  %sFile:%s %s\n\n' "$C_DIM" "$C_RESET" "$(settings_display_path)"
+    printf '  %sGlobal Defaults:%s\n' "$C_BOLD" "$C_RESET"
+    printf '    %sg)%s Edit global defaults\n' "$C_CYAN$C_BOLD" "$C_RESET"
+    printf '       %s%s%s\n\n' "$C_DIM" "$g_sum" "$C_RESET"
+    printf '  %sModel Presets:%s\n' "$C_BOLD" "$C_RESET"
+    printf '    %s1)%s %-13s %s\n' "$C_CYAN$C_BOLD" "$C_RESET" "qwen4-nvfp4" "$m1_tag"
+    printf '    %s2)%s %-13s %s\n' "$C_CYAN$C_BOLD" "$C_RESET" "qwen4" "$m2_tag"
+    printf '    %s3)%s %-13s %s\n' "$C_CYAN$C_BOLD" "$C_RESET" "glm53" "$m3_tag"
+    printf '    %s4)%s %-13s %s\n' "$C_CYAN$C_BOLD" "$C_RESET" "ds41" "$m4_tag"
+    printf '\n  %sv)%s View raw JSON   %sr)%s Reset preset/all   %sb)%s %s\n\n' \
+      "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET" "$back_lbl"
+
+    local schoice=""
+    prompt_read "  ${C_BOLD}Settings [g, 1-4, v, r, b]:${C_RESET} " schoice
+    case "${schoice:-b}" in
+      g|G|global)      edit_global_settings_interactive; apply_global_settings ;;
+      1|qwen4-nvfp4)   edit_model_preset_interactive "qwen4-nvfp4" ;;
+      2|qwen4)         edit_model_preset_interactive "qwen4" ;;
+      3|glm53)         edit_model_preset_interactive "glm53" ;;
+      4|ds41)          edit_model_preset_interactive "ds41" ;;
+      v|V|show|view)   show_settings_json ;;
+      r|R|reset)
+        local rtarget=""
+        prompt_read "  ${C_BOLD}Reset target [all, global, qwen4-nvfp4, qwen4, glm53, ds41, or c=cancel]:${C_RESET} " rtarget
+        case "$rtarget" in
+          all|global|qwen4-nvfp4|qwen4|glm53|ds41)
+            reset_settings_target "$rtarget"
+            apply_global_settings
+            ;;
+          ""|c|C|cancel) printf '  Cancelled.\n' ;;
+          *) printf '  %sUnknown target.%s\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+        ;;
+      b|B|q|Q|back|done|exit)
+        return 0
+        ;;
+      *)
+        printf '  %sInvalid choice.%s Enter g, 1-4, v, r, or b.\n' "$C_YELLOW" "$C_RESET"
+        ;;
+    esac
+  done
+}
+
+run_settings_action() {
+  case "${SETTINGS_SUBCMD:-menu}" in
+    show)
+      show_settings_json
+      return 0
+      ;;
+    reset)
+      if [ -z "$SETTINGS_TARGET" ]; then
+        if [ -t 0 ]; then
+          prompt_read "  ${C_BOLD}Reset target [all, global, qwen4-nvfp4, qwen4, glm53, ds41, or c=cancel]:${C_RESET} " SETTINGS_TARGET
+          case "$SETTINGS_TARGET" in
+            ""|c|C|cancel) printf '  Cancelled.\n'; return 0 ;;
+          esac
+        else
+          echo "Usage: ./start.sh settings reset <all|global|qwen4-nvfp4|qwen4|glm53|ds41>" >&2
+          return 1
+        fi
+      fi
+      case "$SETTINGS_TARGET" in
+        all|global|qwen4-nvfp4|qwen4|glm53|ds41) reset_settings_target "$SETTINGS_TARGET" ;;
+        *) echo "Unknown reset target '$SETTINGS_TARGET' (expected: all, global, qwen4-nvfp4, qwen4, glm53, or ds41)" >&2; return 1 ;;
+      esac
+      return 0
+      ;;
+    *)
+      if [ ! -t 0 ]; then
+        show_settings_json
+        return 0
+      fi
+      run_settings_menu 1
+      return 0
+      ;;
+  esac
+}
+
+launch_web_dashboard() {
+  local mode="${1:-exec}"
+  local srv="${SCRIPT_DIR}/dashboard/server.py"
+  if [ ! -f "$srv" ]; then
+    printf '\n  %s✗%s Web dashboard server not found at %s.\n' "$C_RED" "$C_RESET" "$srv" >&2
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '\n  %s✗%s python3 is required to run the web dashboard.\n' "$C_RED" "$C_RESET" >&2
+    return 1
+  fi
+  local args=(
+    "$srv"
+    --web-port "$WEB_PORT"
+    --api-port "$LOCAL_PORT"
+    --config "$CONFIG_FILE"
+  )
+  [ "$WEB_NO_OPEN" = "1" ] && args+=(--no-open)
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '\n  %s[dry-run]%s Would start Web Dashboard on http://127.0.0.1:%s (API port %s, config %s)\n\n' \
+      "$C_CYAN" "$C_RESET" "$WEB_PORT" "$LOCAL_PORT" "$(settings_display_path)"
+    exit 0
+  fi
+  printf '\n  %s▸%s Starting colab-serve Web Dashboard on %shttp://127.0.0.1:%s%s...\n\n' \
+    "$C_CYAN" "$C_RESET" "$C_BOLD" "$WEB_PORT" "$C_RESET"
+  if [ "$mode" = "exec" ]; then
+    exec python3 "${args[@]}"
+  fi
+  python3 "${args[@]}" || true
+}
+
+if [ "$ACTION_MODE" = "settings" ]; then
+  run_settings_action
+  exit $?
+fi
+
+if [ "$ACTION_MODE" = "web" ]; then
+  launch_web_dashboard exec
+  exit $?
+fi
+
 show_account_banner
 
 case "$ACTION_MODE" in
@@ -734,25 +2107,41 @@ esac
 
 run_interactive_selector() {
   while true; do
+    local _def_choice="1"
+    case "${DEFAULT_MODEL_SAVED:-}" in
+      qwen4-nvfp4) _def_choice="1" ;;
+      qwen4)       _def_choice="2" ;;
+      glm53)       _def_choice="3" ;;
+      ds41)        _def_choice="4" ;;
+    esac
+
+    local _b1="" _b2="" _b3="" _b4=""
+    if [ "$USE_PRESETS" = "1" ]; then
+      settings_has_model_preset "qwen4-nvfp4" && _b1=" ${C_CYAN}[saved preset]${C_RESET}"
+      settings_has_model_preset "qwen4"       && _b2=" ${C_CYAN}[saved preset]${C_RESET}"
+      settings_has_model_preset "glm53"       && _b3=" ${C_CYAN}[saved preset]${C_RESET}"
+      settings_has_model_preset "ds41"        && _b4=" ${C_CYAN}[saved preset]${C_RESET}"
+    fi
+
     printf '\n'
     printf '%s╭──────────────────────────────────────────────────────────────────────╮%s\n' "$C_CYAN" "$C_RESET"
     printf '%s│%s  %sSelect Model · Google Colab GPU Launcher%s                            %s│%s\n' \
       "$C_CYAN" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_CYAN" "$C_RESET"
     printf '%s╰──────────────────────────────────────────────────────────────────────╯%s\n' "$C_CYAN" "$C_RESET"
-    printf '  %s1)%s %sQwen4-35B-A3B Uncensored NVFP4%s  %s★ Recommended · G4 Blackwell%s\n' \
-      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_GREEN" "$C_RESET"
+    printf '  %s1)%s %sQwen4-35B-A3B Uncensored NVFP4%s  %s★ Recommended · G4 Blackwell%s%s\n' \
+      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_GREEN" "$C_RESET" "$_b1"
     printf '     %sFastest multi-agent coder (8-32 agents) · 262K ctx · SGLang + DFlash2 + RadixCache%s\n' \
       "$C_DIM" "$C_RESET"
-    printf '  %s2)%s %sQwen4-35B-A3B Uncensored GGUF%s   %sG4 / H100 / A100 · Vision + Web UI%s\n' \
-      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '  %s2)%s %sQwen4-35B-A3B Uncensored GGUF%s   %sG4 / H100 / A100 · Vision + Web UI%s%s\n' \
+      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$_b2"
     printf '     %sUse for images, H100/A100 fallback, or browser Web UI · ~20s prebuilt llama.cpp%s\n' \
       "$C_DIM" "$C_RESET"
-    printf '  %s3)%s %sGLM-5.3-Flash Uncensored%s        %s321B-A18B · G4 / H100%s\n' \
-      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '  %s3)%s %sGLM-5.3-Flash Uncensored%s        %s321B-A18B · G4 / H100%s%s\n' \
+      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$_b3"
     printf '     %sFrontier 321B reasoning & coding · EXL3 + Maya v3 Multi-DFlash2 (99-188 tok/s)%s\n' \
       "$C_DIM" "$C_RESET"
-    printf '  %s4)%s %sDeepSeek-V4.1-Flash Abliterated%s %s748B · G4 · requires HF_TOKEN%s\n' \
-      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '  %s4)%s %sDeepSeek-V4.1-Flash Abliterated%s %s748B · G4 · requires HF_TOKEN%s%s\n' \
+      "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$_b4"
     printf '     %sMaximum intelligence 748B Mix-128G · long download · hardest tasks%s\n' \
       "$C_DIM" "$C_RESET"
     if [ "${#ACTIVE_SESSIONS[@]}" -gt 0 ]; then
@@ -770,16 +2159,17 @@ run_interactive_selector() {
       printf '  %sx)%s %sStop active VM%s                  %sClose tunnel & stop Colab billing%s\n' \
         "$C_YELLOW$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
     fi
-    printf '\n  %sa)%s Switch Colab account   %sq)%s Quit\n\n' "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET"
+    printf '\n  %sw)%s Web dashboard   %ss)%s Settings & presets   %sa)%s Switch account   %sq)%s Quit\n\n' \
+      "$C_CYAN$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET" "$C_DIM" "$C_RESET"
 
     local choice="" prompt_lbl
     if [ "${#ACTIVE_SESSIONS[@]}" -gt 0 ]; then
-      prompt_lbl="  ${C_BOLD}Choice [1-4, c=shell, t=tunnel, x=stop, a, q, default 1]:${C_RESET} "
+      prompt_lbl="  ${C_BOLD}Choice [1-4, c=shell, t=tunnel, x=stop, w=web, s=settings, a, q, default ${_def_choice}]:${C_RESET} "
     else
-      prompt_lbl="  ${C_BOLD}Model [1-4, a, q, default 1]:${C_RESET} "
+      prompt_lbl="  ${C_BOLD}Model [1-4, w=web, s=settings, a, q, default ${_def_choice}]:${C_RESET} "
     fi
     prompt_read "$prompt_lbl" choice
-    choice="${choice:-1}"
+    choice="${choice:-$_def_choice}"
     case "$choice" in
       1|qwen4-nvfp4|qwen4-sglang|qwen4-dealign|dealign|dealignai|nvfp4) MODEL_FAMILY="qwen4-nvfp4"; break ;;
       2|qwen4|qwen) MODEL_FAMILY="qwen4"; break ;;
@@ -788,9 +2178,11 @@ run_interactive_selector() {
       c|C|ssh|shell|connect|enter|in) enter_active_vm menu || true; continue ;;
       t|T|tunnel) tunnel_active_vm || true; continue ;;
       x|X|stop)   stop_active_vm 1 || true; continue ;;
+      w|W|web|ui|dashboard) launch_web_dashboard menu; apply_global_settings; show_account_banner; continue ;;
+      s|S|settings|config|preset|presets) run_settings_menu 0; apply_global_settings; continue ;;
       a|A|account|switch) switch_colab_account; continue ;;
       q|Q|quit|exit) printf '  Bye.\n\n'; exit 0 ;;
-      *) printf '  %sInvalid choice.%s Enter 1-4, c, t, x, a, or q.\n' "$C_YELLOW" "$C_RESET" ;;
+      *) printf '  %sInvalid choice.%s Enter 1-4, c, t, x, w, s, a, or q.\n' "$C_YELLOW" "$C_RESET" ;;
     esac
   done
 
@@ -801,275 +2193,50 @@ run_interactive_selector() {
     fi
   fi
 
-  local _rec_summary=""
-  case "$MODEL_FAMILY" in
-    qwen4-nvfp4) _rec_summary="G4 Blackwell · 262K ctx · DFlash2 · BF16 KV · speed profile · RadixCache+L3/64" ;;
-    qwen4)       _rec_summary="Auto GPU (G4→H100) · Q8_0 (60 GB) · 131K ctx · Vision + MTP · 4 unified slots" ;;
-    glm53)       _rec_summary="G4 96 GB · 2.51 bpw EXL3 · 131K ctx · Maxrio9 v3 · single profile" ;;
-    ds41)        _rec_summary="G4 96 GB · Mix-128G · DSpark xs2 · 131K ctx · single profile (HF_TOKEN)" ;;
-  esac
-  printf '\n  %sRecommended defaults:%s %s\n' "$C_DIM" "$C_RESET" "$_rec_summary"
+  init_model_defaults "$MODEL_FAMILY"
+  apply_model_preset "$MODEL_FAMILY"
+
+  local _eff_summary
+  _eff_summary="$(settings_model_summary "$MODEL_FAMILY" "effective")"
   local use_defaults=""
-  prompt_read "  ${C_BOLD}Use recommended defaults? [Y/n]:${C_RESET} " use_defaults
+  if [ "$PRESET_APPLIED" = "1" ]; then
+    printf '\n  %sSaved preset:%s %s\n' "$C_GREEN" "$C_RESET" "$_eff_summary"
+    prompt_read "  ${C_BOLD}Use saved preset? [Y/n]:${C_RESET} " use_defaults
+  else
+    printf '\n  %sRecommended defaults:%s %s\n' "$C_DIM" "$C_RESET" "$_eff_summary"
+    prompt_read "  ${C_BOLD}Use recommended defaults? [Y/n]:${C_RESET} " use_defaults
+  fi
   case "${use_defaults:-y}" in
     n|N|no|NO) ;;
     *) return 0 ;;
   esac
 
-  if [ "$MODEL_FAMILY" = "qwen4" ]; then
-    printf '\n  %sQwen4-35B-A3B Uncensored Quantization%s %s(all fit 100%% in G4 96 GB & H100 80 GB)%s\n' \
-      "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
-    printf '    %s1)%s %-10s %s60.0 GB (2 parts) · 91.60%% top-1 · Highest fidelity [default]%s\n' "$C_CYAN" "$C_RESET" "Q8_0" "$C_DIM" "$C_RESET"
-    printf '    %s2)%s %-10s %s54.1 GB (2 parts) · 91.54%% top-1 · Near-lossless%s\n' "$C_CYAN" "$C_RESET" "AD-Q6_K" "$C_DIM" "$C_RESET"
-    printf '    %s3)%s %-10s %s43.7 GB (1 file)  · 91.26%% top-1 · Balanced high quality%s\n' "$C_CYAN" "$C_RESET" "AD-Q5_K_M" "$C_DIM" "$C_RESET"
-    printf '    %s4)%s %-10s %s38.6 GB (1 file)  · 90.52%% top-1 · Fast download%s\n' "$C_CYAN" "$C_RESET" "AD-Q4_K_M" "$C_DIM" "$C_RESET"
-    printf '    %s5)%s %-10s %s35.4 GB (1 file)  · 89.97%% top-1 · Compact 4-bit%s\n' "$C_CYAN" "$C_RESET" "AD-IQ4_XS" "$C_DIM" "$C_RESET"
-    printf '    %s6)%s %-10s %s31.1 GB (1 file)  · 88.00%% top-1 · Compact 3-bit%s\n' "$C_CYAN" "$C_RESET" "AD-IQ3_S" "$C_DIM" "$C_RESET"
-    printf '    %s7)%s %-10s %s24.2 GB (1 file)  · 79.62%% top-1 · 0/20 EN & XSTest refusals%s\n' "$C_CYAN" "$C_RESET" "AD-IQ2_XS" "$C_DIM" "$C_RESET"
-    printf '    %s8)%s %-10s %s23.1 GB (1 file)  · 76.79%% top-1 · Smallest%s\n\n' "$C_CYAN" "$C_RESET" "AD-IQ2_XXS" "$C_DIM" "$C_RESET"
+  prompt_model_options "$MODEL_FAMILY" "launch"
 
-    local qchoice=""
-    while true; do
-      prompt_read "  ${C_BOLD}Quant [1-8, default 1 (Q8_0)]:${C_RESET} " qchoice
-      qchoice="${qchoice:-1}"
-      case "$qchoice" in
-        1) QWEN_QUANT="q8_0"; break ;;
-        2) QWEN_QUANT="q6_k"; break ;;
-        3) QWEN_QUANT="q5_k_m"; break ;;
-        4) QWEN_QUANT="q4_k_m"; break ;;
-        5) QWEN_QUANT="iq4_xs"; break ;;
-        6) QWEN_QUANT="iq3_s"; break ;;
-        7) QWEN_QUANT="iq2_xs"; break ;;
-        8) QWEN_QUANT="iq2_xxs"; break ;;
-        *)
-          if _q="$(normalize_qwen_quant "$qchoice" 2>/dev/null)"; then
-            QWEN_QUANT="$_q"; break
-          fi
-          printf '  %sInvalid choice.%s Enter 1-8.\n' "$C_YELLOW" "$C_RESET"
-          ;;
-      esac
-    done
-
-    if [ "$CTX_EXPLICIT" = "0" ]; then
-      local cchoice=""
-      prompt_read "  ${C_BOLD}Context [1=131K (default), 2=262K, 3=524K, 4=64K]:${C_RESET} " cchoice
-      case "${cchoice:-1}" in
-        1|131k|131K|131072) CTX="131072" ;;
-        2|262k|262K|262144) CTX="262144" ;;
-        3|524k|524K|524288) CTX="524288" ;;
-        4|64k|64K|65536)    CTX="65536" ;;
-        [0-9]*)             CTX="$cchoice" ;;
-        *)                  CTX="131072" ;;
-      esac
-    fi
-
-    local rchoice=""
-    prompt_read "  ${C_BOLD}Reasoning / Thinking [1=auto (default), 2=on, 3=off]:${C_RESET} " rchoice
-    case "${rchoice:-1}" in
-      1|auto) QWEN_REASONING="auto" ;;
-      2|on)   QWEN_REASONING="on" ;;
-      3|off)  QWEN_REASONING="off" ;;
-      *)      QWEN_REASONING="auto" ;;
-    esac
-
-    local vchoice=""
-    prompt_read "  ${C_BOLD}Vision projector mmproj BF16 (+0.9 GB) [Y/n]:${C_RESET} " vchoice
-    case "${vchoice:-y}" in
-      n|N|no|NO|off|0) QWEN_VISION="0" ;;
-      *)               QWEN_VISION="1" ;;
-    esac
-
-  elif [ "$MODEL_FAMILY" = "glm53" ]; then
-    printf '\n  %sGLM-5.3-Flash Uncensored Quantization Tier%s\n' "$C_BOLD" "$C_RESET"
-    printf '    %s1)%s 2.51 bpw  %s98.1 GiB · ~102 tok/s · Speed pick [default]%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-    printf '    %s2)%s 3.05 bpw %s117.5 GiB · ~89–95 tok/s · Balanced%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-    printf '    %s3)%s 4.05 bpw %s153.8 GiB · ~72 tok/s · Q4-class quality%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-
-    local tchoice=""
-    while true; do
-      prompt_read "  ${C_BOLD}Tier [1-3, default 1 (2.51 bpw)]:${C_RESET} " tchoice
-      tchoice="${tchoice:-1}"
-      case "$tchoice" in
-        1|2.51) GLM_TIER="2.51"; break ;;
-        2|3.05) GLM_TIER="3.05"; break ;;
-        3|4.05) GLM_TIER="4.05"; break ;;
-        *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
-      esac
-    done
-
-    if [ "$CTX_EXPLICIT" = "0" ]; then
-      local cchoice=""
-      prompt_read "  ${C_BOLD}Context [1=131K (default), 2=262K]:${C_RESET} " cchoice
-      case "${cchoice:-1}" in
-        2|262k|262K|262144) CTX="262144" ;;
-        *)                  CTX="131072" ;;
-      esac
-    fi
-
-    if [ "$PROFILE_EXPLICIT" = "0" ]; then
-      local pchoice=""
-      prompt_read "  ${C_BOLD}Profile [1=single (v3 solo, default), 2=concur (v3 multi-DFlash2 8 agents), 3=prefill-fast]:${C_RESET} " pchoice
-      case "${pchoice:-1}" in
-        2|concur)       MODEL_PROFILE="concur"; PROFILE_EXPLICIT="1" ;;
-        3|prefill-fast) MODEL_PROFILE="prefill-fast"; PROFILE_EXPLICIT="1" ;;
-        *)              MODEL_PROFILE="single"; PROFILE_EXPLICIT="1" ;;
-      esac
-    fi
-
-  elif [ "$MODEL_FAMILY" = "ds41" ]; then
-    printf '\n  %sDeepSeek-V4.1-Flash Abliterated DSpark Drafter%s\n' "$C_BOLD" "$C_RESET"
-    printf '    %s1)%s xs2   %s4.25 GB · Fast speculative decoding [default]%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-    printf '    %s2)%s full  %s7.97 GB · Full DSpark drafter%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-    printf '    %s3)%s none  %sDisabled%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-
-    local dchoice=""
-    while true; do
-      prompt_read "  ${C_BOLD}Drafter [1-3, default 1 (xs2)]:${C_RESET} " dchoice
-      dchoice="${dchoice:-1}"
-      case "$dchoice" in
-        1|xs2)  DS4_DRAFTER="xs2"; break ;;
-        2|full) DS4_DRAFTER="full"; break ;;
-        3|none) DS4_DRAFTER="none"; break ;;
-        *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
-      esac
-    done
-
-    if [ "$CTX_EXPLICIT" = "0" ]; then
-      local cchoice=""
-      prompt_read "  ${C_BOLD}Context [1=131K (default), 2=262K]:${C_RESET} " cchoice
-      case "${cchoice:-1}" in
-        2|262k|262K|262144) CTX="262144" ;;
-        *)                  CTX="131072" ;;
-      esac
-    fi
-
-    if [ "$PROFILE_EXPLICIT" = "0" ]; then
-      local pchoice=""
-      while true; do
-        prompt_read "  ${C_BOLD}Profile [1=single (default), 2=concur (parallel=4, SLOT_KEEP=1)]:${C_RESET} " pchoice
-        pchoice="${pchoice:-1}"
-        case "$pchoice" in
-          1|single) MODEL_PROFILE="single"; PROFILE_EXPLICIT="1"; break ;;
-          2|concur) MODEL_PROFILE="concur"; PROFILE_EXPLICIT="1"; break ;;
-          *) printf '  %sInvalid choice.%s Enter 1 or 2.\n' "$C_YELLOW" "$C_RESET" ;;
-        esac
-      done
-    fi
-
-  elif [ "$MODEL_FAMILY" = "qwen4-nvfp4" ]; then
-    printf '\n  %sQwen4-35B-A3B Uncensored NVFP4 (SGLang, Blackwell G4)%s\n' "$C_BOLD" "$C_RESET"
-
-    local schoice=""
-    while true; do
-      prompt_read "  ${C_BOLD}Speculative decoding [1=DFlash2 block-8 (default, fastest), 2=Native MTP NEXTN, 3=None]:${C_RESET} " schoice
-      schoice="${schoice:-1}"
-      case "$schoice" in
-        1|dflash|dflash2) QWEN_NVFP4_SPEC="dflash"; break ;;
-        2|nextn|mtp)      QWEN_NVFP4_SPEC="nextn"; break ;;
-        3|none|off)       QWEN_NVFP4_SPEC="none"; break ;;
-        *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
-      esac
-    done
-
-    if [ "$CTX_EXPLICIT" = "0" ]; then
-      local cchoice=""
-      prompt_read "  ${C_BOLD}Context [1=262K (default), 2=131K, 3=524K, 4=1M]:${C_RESET} " cchoice
-      case "${cchoice:-1}" in
-        1|262k|262K|262144)  CTX="262144" ;;
-        2|131k|131K|131072)  CTX="131072" ;;
-        3|524k|524K|524288)  CTX="524288" ;;
-        4|1m|1M|1048576)     CTX="1048576" ;;
-        [0-9]*)              CTX="$cchoice" ;;
-        *)                   CTX="262144" ;;
-      esac
-      CTX_EXPLICIT="1"
-    fi
-
-    local kchoice=""
-    while true; do
-      prompt_read "  ${C_BOLD}KV cache dtype [1=bf16 (default, lossless), 2=fp8_e4m3]:${C_RESET} " kchoice
-      kchoice="${kchoice:-1}"
-      case "$kchoice" in
-        1|bf16)          KV_ARG="bf16"; KV_EXPLICIT="1"; break ;;
-        2|fp8|fp8_e4m3)  KV_ARG="fp8_e4m3"; KV_EXPLICIT="1"; break ;;
-        fp8_e5m2)        KV_ARG="fp8_e5m2"; KV_EXPLICIT="1"; break ;;
-        *) printf '  %sInvalid choice.%s Enter 1 or 2.\n' "$C_YELLOW" "$C_RESET" ;;
-      esac
-    done
-
-    if [ "$PROFILE_EXPLICIT" = "0" ]; then
-      local pchoice=""
-      prompt_read "  ${C_BOLD}Profile [1=speed (Marlin W4A16, 1-8 agents, default), 2=concur (flashinfer_cutlass W4A4, 8-32 agents)]:${C_RESET} " pchoice
-      case "${pchoice:-1}" in
-        2|concur) MODEL_PROFILE="concur"; PROFILE_EXPLICIT="1" ;;
-        *)        MODEL_PROFILE="speed"; PROFILE_EXPLICIT="1" ;;
-      esac
-    fi
-
-    local hchoice=""
-    prompt_read "  ${C_BOLD}CPU RAM L2 HiCache [1=off (default), 2=auto (up to 120 GiB RAM), or GB]:${C_RESET} " hchoice
-    case "${hchoice:-1}" in
-      1|off|no|n|N|0) QWEN_NVFP4_HICACHE_GB="0" ;;
-      2|auto|on|y|Y)  QWEN_NVFP4_HICACHE_GB="auto" ;;
-      *)
-        if [[ "$hchoice" =~ ^[0-9]+$ ]] && [ "$hchoice" -ge 8 ] && [ "$hchoice" -le 512 ]; then
-          QWEN_NVFP4_HICACHE_GB="$hchoice"
-        else
-          QWEN_NVFP4_HICACHE_GB="0"
-        fi
-        ;;
-    esac
-  fi
-
-  if [ "$GPU_EXPLICIT" = "0" ]; then
-    if [ "$MODEL_FAMILY" = "qwen4-nvfp4" ]; then
-      # NVFP4 requires NVIDIA Blackwell (sm_100/sm_120) — Colab G4 only
-      GPU_PREF="G4"
-      printf '  %sGPU:%s G4 RTX PRO 6000 96 GB Blackwell %s(required for NVFP4)%s\n' \
-        "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET"
-    else
-      local gdef="1"
-      local gprompt
-      if [ "$MODEL_FAMILY" = "qwen4" ]; then
-        gprompt="  ${C_BOLD}GPU [1=Auto G4→H100 (default), 2=G4 96GB, 3=H100 80GB (fastest), 4=A100]:${C_RESET} "
-      else
-        gdef="2"
-        gprompt="  ${C_BOLD}GPU [1=Auto G4→H100, 2=G4 96GB (default), 3=H100 80GB]:${C_RESET} "
+  local save_ans=""
+  printf '\n'
+  prompt_read "  ${C_BOLD}Save these choices as your default preset for ${MODEL_FAMILY}? [y/N]:${C_RESET} " save_ans
+  case "$save_ans" in
+    y|Y|yes|YES)
+      if save_model_preset "$MODEL_FAMILY"; then
+        PRESET_APPLIED="1"
+        printf '  %s✓%s Saved %s preset to %s\n' "$C_GREEN" "$C_RESET" "$MODEL_FAMILY" "$(settings_display_path)"
       fi
-      local gchoice=""
-      prompt_read "$gprompt" gchoice
-      gchoice="${gchoice:-$gdef}"
-      case "$gchoice" in
-        1|auto|any) GPU_PREF="auto" ;;
-        2|g4|G4)    GPU_PREF="G4" ;;
-        3|h100|H100) GPU_PREF="H100" ;;
-        4|a100|A100) GPU_PREF="A100" ;;
-        *)          GPU_PREF="auto" ;;
-      esac
-    fi
-  fi
+      ;;
+  esac
 }
 
 if [ "$FORCE_MENU" = "1" ] || [ "$MODEL_EXPLICIT" = "0" ]; then
   if [ -t 0 ]; then
     run_interactive_selector
   else
-    MODEL_FAMILY="${MODEL_FAMILY:-qwen4}"
+    MODEL_FAMILY="${MODEL_FAMILY:-${DEFAULT_MODEL_SAVED:-qwen4}}"
+    init_model_defaults "$MODEL_FAMILY"
+    apply_model_preset "$MODEL_FAMILY"
   fi
-fi
-
-# Default context per model if not explicitly chosen
-if [ "$MODEL_FAMILY" = "qwen4-nvfp4" ] && [ "$CTX_EXPLICIT" = "0" ]; then
-  CTX="262144"
-fi
-
-# Default GPU per model if not explicitly chosen
-if [ -z "$GPU_PREF" ]; then
-  if [ "$MODEL_FAMILY" = "qwen4" ]; then
-    GPU_PREF="auto"
-  else
-    GPU_PREF="G4"
-  fi
+else
+  init_model_defaults "$MODEL_FAMILY"
+  apply_model_preset "$MODEL_FAMILY"
 fi
 
 # Resolve per-model profile, engine, parallel slots, KV dtype & MoE runner
@@ -1080,14 +2247,14 @@ if [ "$MODEL_FAMILY" = "qwen4-nvfp4" ]; then
     echo "Invalid --profile '${MODEL_PROFILE}' for qwen4-nvfp4 (expected: speed or concur)" >&2
     exit 1
   fi
-  if [ "$KV_EXPLICIT" = "1" ]; then
+  if [ -n "$KV_ARG" ]; then
     case "$KV_ARG" in
       auto|bf16) QWEN_NVFP4_KV="bf16" ;;
       fp8_e4m3|fp8_e5m2) QWEN_NVFP4_KV="$KV_ARG" ;;
       *) echo "Invalid --kv '${KV_ARG}' for qwen4-nvfp4 (expected: bf16, fp8_e4m3, or fp8_e5m2)" >&2; exit 1 ;;
     esac
   fi
-  if [ "$MOE_EXPLICIT" = "0" ]; then
+  if [ "$MOE_EXPLICIT" = "0" ] && [ "$QWEN_NVFP4_MOE" = "auto" ]; then
     if [ "$MODEL_PROFILE" = "concur" ]; then
       QWEN_NVFP4_MOE="flashinfer_cutlass"
     else
@@ -1110,14 +2277,14 @@ elif [ "$MODEL_FAMILY" = "qwen4" ]; then
     echo "Invalid --engine '${MODEL_ENGINE}' for qwen4 (expected: prebuilt or source)" >&2
     exit 1
   fi
-  if [ "$PARALLEL_EXPLICIT" = "0" ]; then
+  if [ -z "$PARALLEL" ]; then
     if [ "$MODEL_PROFILE" = "concur" ]; then
       PARALLEL="8"
     else
       PARALLEL="4"
     fi
   fi
-  if [ "$KV_EXPLICIT" = "1" ]; then
+  if [ -n "$KV_ARG" ]; then
     case "$KV_ARG" in
       auto|q8_0) QWEN_KV="q8_0" ;;
       bf16|f16)  QWEN_KV="$KV_ARG" ;;
@@ -1144,14 +2311,14 @@ elif [ "$MODEL_FAMILY" = "glm53" ]; then
     echo "Invalid combination: --profile prefill-fast requires --engine v3 (TF32/BF16-TC prefill kernels are only in Maxrio9 v3, not stock)" >&2
     exit 1
   fi
-  if [ "$PARALLEL_EXPLICIT" = "0" ]; then
+  if [ -z "$PARALLEL" ]; then
     if [ "$MODEL_PROFILE" = "concur" ]; then
       PARALLEL="8"
     else
       PARALLEL="1"
     fi
   fi
-  if [ "$KV_EXPLICIT" = "1" ]; then
+  if [ -n "$KV_ARG" ]; then
     case "$KV_ARG" in
       auto|int8|k8v4) GLM_KV="$KV_ARG" ;;
       *) echo "Invalid --kv '${KV_ARG}' for glm53 (expected: auto, int8, or k8v4)" >&2; exit 1 ;;
@@ -1167,7 +2334,7 @@ else
     echo "Invalid --profile '${MODEL_PROFILE}' for ds41 (expected: single or concur)" >&2
     exit 1
   fi
-  if [ "$PARALLEL_EXPLICIT" = "0" ]; then
+  if [ -z "$PARALLEL" ]; then
     if [ "$MODEL_PROFILE" = "concur" ]; then
       PARALLEL="4"
     else
@@ -1328,6 +2495,15 @@ printf '  %s%-12s%s %s\n' "$C_DIM" "HF Repo" "$C_RESET" "$HF_REPO"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Profile" "$C_RESET" "$MODEL_TIER_DESC"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Context" "$C_RESET" "$CTX"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Local Port" "$C_RESET" "$LOCAL_PORT"
+if [ "$USE_PRESETS" = "0" ]; then
+  printf '  %s%-12s%s %sbypassed (--no-preset)%s\n' "$C_DIM" "Preset" "$C_RESET" "$C_DIM" "$C_RESET"
+elif [ "$PRESET_APPLIED" = "1" ]; then
+  printf '  %s%-12s%s %ssaved (%s)%s\n' "$C_DIM" "Preset" "$C_RESET" "$C_GREEN" "$(settings_display_path)" "$C_RESET"
+elif [ "$GLOBAL_SETTINGS_LOADED" = "1" ]; then
+  printf '  %s%-12s%s %sglobal defaults (%s)%s\n' "$C_DIM" "Preset" "$C_RESET" "$C_CYAN" "$(settings_display_path)" "$C_RESET"
+else
+  printf '  %s%-12s%s %sbuilt-in defaults%s\n' "$C_DIM" "Preset" "$C_RESET" "$C_DIM" "$C_RESET"
+fi
 if [ -n "$RESOLVED_HF_TOKEN" ]; then
   printf '  %s%-12s%s %sconfigured (%s)%s\n' "$C_DIM" "HF Token" "$C_RESET" "$C_GREEN" "$HF_TOKEN_SOURCE" "$C_RESET"
 else

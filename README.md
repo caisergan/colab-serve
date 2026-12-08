@@ -15,7 +15,9 @@ Built for solo coding and multi-agent workflows (`pi`, Claude Code, Codex, OpenC
 - **Fast setup & warm reuse**: parallel weight download + engine setup, and ~45s warm restarts on running VMs
 - **Auto-reconnecting SSH tunnel**: foreground or `--bg`, auto-reconnects on drops, keeps macOS awake, tuned for 8–32 agent streams
 - **Live VM shell without disconnects**: `./start.sh ssh` reuses the active tunnel so you avoid Colab's `HTTP 429` limit
-- **2-Enter interactive menu + full CLI**: press Enter twice for recommended defaults, or customize via prompts/flags
+- **2-Enter interactive menu + full CLI**: press Enter twice for recommended defaults or saved presets, or customize via prompts/flags
+- **Settings & per-model presets**: save your own defaults globally and per model in `~/.config/colab-serve/settings.json` (`s` in menu or `./start.sh settings`)
+- **Web dashboard & live streams wall**: browser control plane (`./start.sh web` or `w` in menu) with real-time aggregate `tok/s` sparkline, per-stream output & collapsible reasoning cards, standalone GPU machine allocator with live retry search & desktop/browser notifications, multi-palette theming, live console logs, and visual preset editor
 - **Built-in speed benchmark**: live solo or concurrent (`--bench` / `--bench-concur N`) TTFT + `tok/s` test on startup
 - **High multi-agent cache hit rate**: lossless prefix caching, `cached_tokens` reporting, and opt-in host RAM KV cache (`--hicache`)
 - **macOS desktop alerts**: native sound notifications when a GPU is allocated, when the model is ready, or when allocation/provisioning fails (`--no-notify` to disable)
@@ -142,6 +144,38 @@ claude
 ./start.sh qwen4-nvfp4 --hicache --dry-run
 ```
 
+### Web Dashboard & Live Streams Wall
+
+Press `w` in the `./start.sh` menu (or run `./start.sh web`) to open the local browser dashboard on `http://127.0.0.1:18101` (zero npm/pip install required — served by Python 3 stdlib from the prebuilt React + Tailwind + shadcn/ui bundle).
+
+- **Live Streams Wall & Detail Drawer:** Watch active `pi`, Claude Code, Codex, or OpenAI SDK streams in real time through the built-in zero-buffering tap proxy, or run 1–32 parallel burst streams directly from the UI — showing aggregate `tok/s` + sparkline, grid/table views, per-stream detail drawer with prefill/decode timeline, cache hit %, collapsible `Reasoning`, and 1-click Copy.
+- **GPU Machine Allocator & Notifications:** Search for and reserve a Colab GPU (`G4`, `H100`, `auto`, `A100`) directly from `Machines` with live retry cycle, countdown, and status-bar progress across all views — triggering both a native macOS desktop notification and a browser Web Notification + subtle chime as soon as a machine is allocated.
+- **10 Dual-Mode OKLCH Themes:** Switch between `System`, `Dark`, and `Light` modes, 10 high-contrast dual-mode palettes (`Obsidian`, `Graphite`, `Midnight`, `Tokyo Night`, `Catppuccin`, `Rosé Pine`, `Nord`, `Emerald`, `Gruvbox`, `Caffeine`), accent swatches, corner radius, and `Comfortable` / `Compact` density via the header quick switcher or `Settings → Appearance` (synced to `~/.config/colab-serve/settings.json`).
+- **Overview, Models & Quick Presets, Command Palette & Console:** Monitor pipeline health and Colab Compute Units, apply 1-click per-model quick presets or fine-tune flags with live CLI preview, press `⌘K` to search/run commands, toggle the bottom live console (`⌃\``), and edit `~/.config/colab-serve/settings.json` visually (synced 1:1 with `./start.sh settings`).
+
+```bash
+./start.sh web                               # Launch Web Dashboard on http://127.0.0.1:18101
+./start.sh web --web-port 19101 --no-open    # Custom dashboard port without auto-opening browser
+
+# Frontend development mode (hot reload):
+cd web && bun install && bun run dev
+```
+
+### Settings & Per-Model Presets
+
+Press `s` in the `./start.sh` menu (or run `./start.sh settings`) to save your preferred global defaults (default model, port, session, tunnel mode, notifications, auto-retry, benchmark, GPU order) and individual presets for each model (`qwen4-nvfp4`, `qwen4`, `glm53`, `ds41`).
+
+- **Storage:** `~/.config/colab-serve/settings.json` (override with `COLAB_SERVE_CONFIG`). Survives `git pull` / re-clones and is shared with standalone `./tunnel.sh` and `./stop.sh`.
+- **Save on customize:** Answering `n` to `Use recommended defaults?` walks through the model's prompts and offers `Save these choices as your default preset? [y/N]`.
+- **Precedence:** Explicit CLI flags > per-invocation env vars (`COLAB_NOTIFY`, `COLAB_GPU_ORDER`) > saved per-model preset > saved global defaults > built-in defaults.
+
+```bash
+./start.sh settings                          # Open interactive Settings & Model Presets menu
+./start.sh settings show                     # Print current ~/.config/colab-serve/settings.json
+./start.sh settings reset qwen4-nvfp4        # Reset one model preset (or: global, qwen4, glm53, ds41, all)
+./start.sh qwen4-nvfp4 --no-preset --dry-run # Ignore saved presets for a single run
+```
+
 ### Direct VM Management (While a VM Is Running)
 
 When a tunnel is active, `./start.sh ssh` automatically multiplexes over the live tunnel's SSH `ControlMaster` socket — avoiding Colab's `HTTP 429` proxy rate limit and keeping all running agents connected.
@@ -163,12 +197,14 @@ You can also invoke `./tunnel.sh [SESSION] [PORT] [--bg] [--bench]` and `./stop.
   - `ds41`: `single` *(default)* | `concur` (`--parallel 4`)
 - `--gpu auto|g4|h100|a100`: Select accelerator (`auto` rotates `G4 → H100`, customizable via `COLAB_GPU_ORDER="G4 H100 A100"`). `qwen4-nvfp4` strictly requires Blackwell (`G4`) and rejects incompatible GPUs locally before allocating any VM.
 - `--hicache` / `--hicache-gb <N>` / `--no-hicache` *(`qwen4-nvfp4`)*: Opt-in SGLang CPU RAM L2 hierarchical KV cache (`--hicache` auto-sizes up to `120 GiB` of Colab G4's 176 GiB RAM for multi-session prefix retention). Off by default so the default boot stays 100% live-verified.
-- `--bench` / `--bench-concur <1..32>`: Runs a live streaming TTFT + tok/s smoke test (plus optional `N`-way shared-prefix concurrent burst) right after the tunnel reports `200 OK`.
-- `--bg`: Run the local tunnel in the background (logs in `/tmp/colab-tunnel-*.log`).
+- `--bench` / `--no-bench` / `--bench-concur <1..32>`: Runs (or suppresses) a live streaming TTFT + tok/s smoke test right after the tunnel reports `200 OK`.
+- `--bg` / `--fg`: Run the local tunnel in background (logs in `/tmp/colab-tunnel-*.log`) or foreground.
 - `--port <N>` / `--session <name>`: Customize local port (default `18100`) and Colab session name (default `colab-g4`).
-- `--no-notify` (or `COLAB_NOTIFY=0`): Disable macOS desktop notifications (enabled by default on macOS; ignored on Linux).
+- `--wait` / `--no-wait`: Enable or disable automatic GPU allocation retries when Colab GPUs are busy.
+- `--notify` / `--no-notify` (or `COLAB_NOTIFY=0`): Enable or disable macOS desktop notifications (ignored on Linux).
+- `--no-preset` (alias `--defaults`): Ignore saved `~/.config/colab-serve/settings.json` for this run and use built-in defaults.
 - `--dry-run`: Print account balance and resolved plan without allocating a VM.
-- **Env overrides:** `HF_TOKEN` (or place `HF_TOKEN=hf_...` in `.env` for gated repos like `ds41`), `COLAB_RETRY_BASE`, `COLAB_WAIT_CAP`, `COLAB_CLI_REQUEST_TIMEOUT`, `COLAB_GPU_ORDER`, `SGLANG_GIT_REPO`, `SGLANG_GIT_REF`, `SGLANG_WHL_INDEX`, `SGLANG_PIP_SPEC`, `MAYA_REPO`, `MAYA_REF`, `LLAMA_CPP_TAG`, `LLAMA_CPP_PREBUILT=0`.
+- **Env overrides:** `COLAB_SERVE_CONFIG`, `HF_TOKEN` (or place `HF_TOKEN=hf_...` in `.env` for gated repos like `ds41`), `COLAB_RETRY_BASE`, `COLAB_WAIT_CAP`, `COLAB_CLI_REQUEST_TIMEOUT`, `COLAB_GPU_ORDER`, `SGLANG_GIT_REPO`, `SGLANG_GIT_REF`, `SGLANG_WHL_INDEX`, `SGLANG_PIP_SPEC`, `MAYA_REPO`, `MAYA_REF`, `LLAMA_CPP_TAG`, `LLAMA_CPP_PREBUILT=0`.
 
 ---
 
@@ -211,6 +247,9 @@ colab-serve/
 ├── start.sh                 # Unified interactive & CLI Colab GPU launcher + SSH/tunnel/stop shortcuts
 ├── tunnel.sh                # Resilient ControlMaster SSH tunnel + live --bench smoke benchmark
 ├── stop.sh                  # Stops local tunnel & ends billable Colab VM session
+├── dashboard/
+│   └── server.py            # Stdlib Python 3 dashboard server, SSE tap proxy & GPU machine allocator
+├── web/                     # React + Tailwind v4 + shadcn/ui dashboard source & prebuilt dist/
 ├── extras/
 │   └── pi/                  # Ready-to-use pi harness configs & Qwen4 fast-compaction extension
 │       ├── README.md
