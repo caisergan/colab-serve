@@ -124,9 +124,9 @@ export function OverviewPage({
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
         <div className="min-w-0">
           <Eyebrow>Serving</Eyebrow>
-          <h1 className="mt-1 flex items-center gap-2.5 truncate font-mono text-xl font-medium tracking-tight text-foreground">
+          <h1 className="mt-1 flex min-w-0 items-center gap-2.5 font-mono text-xl font-medium tracking-tight text-foreground">
             <StatusDot tone={server.online ? "success" : "muted"} pulse={server.online} className="h-2 w-2 [&>span]:h-2 [&>span]:w-2" />
-            {server.model_id || "No model online"}
+            <span className="truncate">{server.model_id || "No model online"}</span>
           </h1>
         </div>
         {!server.online ? (
@@ -175,7 +175,7 @@ export function OverviewPage({
             key={s.n}
             type="button"
             onClick={() => onNavigate(s.go)}
-            className="group flex cursor-pointer flex-col bg-card px-4 py-3 text-left transition-colors hover:bg-card-elevated/60"
+            className="group flex min-w-0 cursor-pointer flex-col bg-card px-4 py-3 text-left transition-colors hover:bg-card-elevated/60"
           >
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
@@ -183,7 +183,7 @@ export function OverviewPage({
               </span>
               <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground" />
             </div>
-            <div className="mt-2 flex items-center gap-2 truncate text-sm font-medium text-foreground">
+            <div className="mt-2 flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
               <StatusDot tone={s.tone} pulse={s.pulse} />
               <span className="truncate">{s.value}</span>
             </div>
