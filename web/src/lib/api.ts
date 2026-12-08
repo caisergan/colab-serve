@@ -7,6 +7,7 @@ import type {
   OverviewResponse,
   RunnerJob,
   SettingsResponse,
+  UsageSnapshot,
 } from "@/types";
 import { IS_MOCK } from "@/lib/events";
 
@@ -112,5 +113,11 @@ export const api = {
     req<{ ok: boolean; removed: number }>("/api/streams/clear", {
       method: "POST",
       body: "{}",
+    }),
+  getUsage: () => req<UsageSnapshot>("/api/usage"),
+  resetUsage: (scope: "session" | "all") =>
+    req<{ ok: boolean; usage: UsageSnapshot }>("/api/usage/reset", {
+      method: "POST",
+      body: JSON.stringify({ scope }),
     }),
 };

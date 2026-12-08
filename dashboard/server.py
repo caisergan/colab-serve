@@ -522,6 +522,341 @@ class SettingsStore:
 
 
 # ---------------------------------------------------------------------------
+# Persistent & Session Token Usage Store (client traffic, In / Cached / Out)
+# ---------------------------------------------------------------------------
+class TokenUsageStore:
+    FLUSH_INTERVAL_S = 2.0
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        now = time.time()
+        self._all_time: Dict[str, Any] = self._empty_bucket(now)
+        self._session: Dict[str, Any] = self._empty_bucket(now)
+        self._dirty_event = False
+        self._dirty_disk = False
+        self._last_flush = 0.0
+        self._load()
+
+    @staticmethod
+    def _empty_bucket(now: float) -> Dict[str, Any]:
+        return {
+            "started_at": now,
+            "updated_at": None,
+            "requests": 0,
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "output_tokens": 0,
+            "models": {},
+        }
+
+    @staticmethod
+    def normalize_model(model: Optional[str]) -> str:
+        s = (model or "").strip()
+        return s[:160] if s else "unknown"
+
+    @staticmethod
+    def _safe_int(val: Any) -> int:
+        try:
+            return max(0, int(val))
+        except (TypeError, ValueError):
+            return 0
+
+    def _load(self) -> None:
+        if not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            now = time.time()
+            started = raw.get("started_at")
+            updated = raw.get("updated_at")
+            bucket = self._empty_bucket(float(started) if isinstance(started, (int, float)) else now)
+            if isinstance(updated, (int, float)):
+                bucket["updated_at"] = float(updated)
+
+            raw_models = raw.get("models")
+            models: Dict[str, Dict[str, Any]] = {}
+            if isinstance(raw_models, dict):
+                for m_name, m_val in raw_models.items():
+                    if not isinstance(m_name, str) or not isinstance(m_val, dict):
+                        continue
+                    key = self.normalize_model(m_name)
+                    reqs = self._safe_int(m_val.get("requests"))
+                    in_t = self._safe_int(m_val.get("input_tokens"))
+                    cd_t = self._safe_int(m_val.get("cached_tokens"))
+                    out_t = self._safe_int(m_val.get("output_tokens"))
+                    if reqs == 0 and in_t == 0 and cd_t == 0 and out_t == 0:
+                        continue
+                    lu = m_val.get("last_used_at")
+                    models[key] = {
+                        "requests": reqs,
+                        "input_tokens": in_t,
+                        "cached_tokens": cd_t,
+                        "output_tokens": out_t,
+                        "last_used_at": float(lu) if isinstance(lu, (int, float)) else bucket["updated_at"],
+                    }
+
+            if models:
+                bucket["models"] = models
+                bucket["requests"] = sum(m["requests"] for m in models.values())
+                bucket["input_tokens"] = sum(m["input_tokens"] for m in models.values())
+                bucket["cached_tokens"] = sum(m["cached_tokens"] for m in models.values())
+                bucket["output_tokens"] = sum(m["output_tokens"] for m in models.values())
+            else:
+                totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+                bucket["requests"] = self._safe_int(totals.get("requests"))
+                bucket["input_tokens"] = self._safe_int(totals.get("input_tokens"))
+                bucket["cached_tokens"] = self._safe_int(totals.get("cached_tokens"))
+                bucket["output_tokens"] = self._safe_int(totals.get("output_tokens"))
+            self._all_time = bucket
+        except Exception:
+            return
+
+    def _atomic_write(self, data: Dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".usage-", suffix=".tmp", dir=str(self.path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2)
+                fh.write("\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _apply_bucket(
+        self,
+        bucket: Dict[str, Any],
+        model: str,
+        d_req: int,
+        d_in: int,
+        d_cached: int,
+        d_out: int,
+        now: float,
+    ) -> None:
+        bucket["requests"] = max(0, bucket["requests"] + d_req)
+        bucket["input_tokens"] = max(0, bucket["input_tokens"] + d_in)
+        bucket["cached_tokens"] = max(0, bucket["cached_tokens"] + d_cached)
+        bucket["output_tokens"] = max(0, bucket["output_tokens"] + d_out)
+        bucket["updated_at"] = now
+
+        models = bucket["models"]
+        entry = models.get(model)
+        if entry is None:
+            entry = {
+                "requests": 0,
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "output_tokens": 0,
+                "last_used_at": now,
+            }
+            models[model] = entry
+        entry["requests"] = max(0, entry["requests"] + d_req)
+        entry["input_tokens"] = max(0, entry["input_tokens"] + d_in)
+        entry["cached_tokens"] = max(0, entry["cached_tokens"] + d_cached)
+        entry["output_tokens"] = max(0, entry["output_tokens"] + d_out)
+        if d_req > 0 or d_in > 0 or d_cached > 0 or d_out > 0:
+            entry["last_used_at"] = now
+        if (
+            entry["requests"] == 0
+            and entry["input_tokens"] == 0
+            and entry["cached_tokens"] == 0
+            and entry["output_tokens"] == 0
+        ):
+            models.pop(model, None)
+
+    def record_delta(
+        self,
+        model: Optional[str],
+        d_req: int = 0,
+        d_in: int = 0,
+        d_cached: int = 0,
+        d_out: int = 0,
+    ) -> None:
+        if d_req == 0 and d_in == 0 and d_cached == 0 and d_out == 0:
+            return
+        key = self.normalize_model(model)
+        now = time.time()
+        with self._lock:
+            self._apply_bucket(self._all_time, key, d_req, d_in, d_cached, d_out, now)
+            self._apply_bucket(self._session, key, d_req, d_in, d_cached, d_out, now)
+            self._dirty_event = True
+            self._dirty_disk = True
+
+    def reattribute_model(
+        self,
+        old_model: Optional[str],
+        new_model: Optional[str],
+        req: int,
+        in_tok: int,
+        cached_tok: int,
+        out_tok: int,
+    ) -> None:
+        old_key = self.normalize_model(old_model)
+        new_key = self.normalize_model(new_model)
+        if old_key == new_key or (req == 0 and in_tok == 0 and cached_tok == 0 and out_tok == 0):
+            return
+        now = time.time()
+        with self._lock:
+            moved_any = False
+            for bucket in (self._all_time, self._session):
+                old_entry = bucket["models"].get(old_key)
+                if not old_entry:
+                    continue
+                m_req = min(old_entry["requests"], max(0, req))
+                m_in = min(old_entry["input_tokens"], max(0, in_tok))
+                m_cd = min(old_entry["cached_tokens"], max(0, cached_tok))
+                m_out = min(old_entry["output_tokens"], max(0, out_tok))
+                if m_req == 0 and m_in == 0 and m_cd == 0 and m_out == 0:
+                    continue
+                moved_any = True
+                old_entry["requests"] -= m_req
+                old_entry["input_tokens"] -= m_in
+                old_entry["cached_tokens"] -= m_cd
+                old_entry["output_tokens"] -= m_out
+                if (
+                    old_entry["requests"] == 0
+                    and old_entry["input_tokens"] == 0
+                    and old_entry["cached_tokens"] == 0
+                    and old_entry["output_tokens"] == 0
+                ):
+                    bucket["models"].pop(old_key, None)
+
+                new_entry = bucket["models"].get(new_key)
+                if new_entry is None:
+                    new_entry = {
+                        "requests": 0,
+                        "input_tokens": 0,
+                        "cached_tokens": 0,
+                        "output_tokens": 0,
+                        "last_used_at": now,
+                    }
+                    bucket["models"][new_key] = new_entry
+                new_entry["requests"] += m_req
+                new_entry["input_tokens"] += m_in
+                new_entry["cached_tokens"] += m_cd
+                new_entry["output_tokens"] += m_out
+                new_entry["last_used_at"] = now
+                bucket["updated_at"] = now
+            if moved_any:
+                self._dirty_event = True
+                self._dirty_disk = True
+
+    def flush(self, force: bool = False) -> None:
+        now = time.time()
+        payload: Optional[Dict[str, Any]] = None
+        with self._lock:
+            if not self._dirty_disk:
+                return
+            if not force and (now - self._last_flush) < self.FLUSH_INTERVAL_S:
+                return
+            b = self._all_time
+            payload = {
+                "version": 1,
+                "started_at": b["started_at"],
+                "updated_at": b["updated_at"],
+                "totals": {
+                    "requests": b["requests"],
+                    "input_tokens": b["input_tokens"],
+                    "cached_tokens": b["cached_tokens"],
+                    "output_tokens": b["output_tokens"],
+                },
+                "models": {
+                    k: {
+                        "requests": v["requests"],
+                        "input_tokens": v["input_tokens"],
+                        "cached_tokens": v["cached_tokens"],
+                        "output_tokens": v["output_tokens"],
+                        "last_used_at": v["last_used_at"],
+                    }
+                    for k, v in b["models"].items()
+                },
+            }
+            self._dirty_disk = False
+            self._last_flush = now
+        if payload is not None:
+            try:
+                self._atomic_write(payload)
+            except OSError:
+                with self._lock:
+                    self._dirty_disk = True
+
+    def reset(self, scope: str = "session") -> Dict[str, Any]:
+        if scope not in ("session", "all"):
+            raise ValueError("Reset scope must be 'session' or 'all'")
+        now = time.time()
+        with self._lock:
+            self._session = self._empty_bucket(now)
+            if scope == "all":
+                self._all_time = self._empty_bucket(now)
+                self._dirty_disk = True
+            self._dirty_event = True
+        if scope == "all":
+            self.flush(force=True)
+        return self.snapshot()
+
+    def pop_dirty(self) -> bool:
+        with self._lock:
+            was = self._dirty_event
+            self._dirty_event = False
+            return was
+
+    @staticmethod
+    def _format_bucket(b: Dict[str, Any]) -> Dict[str, Any]:
+        in_t = b["input_tokens"]
+        cd_t = b["cached_tokens"]
+        out_t = b["output_tokens"]
+        prompt_t = in_t + cd_t
+        cache_pct = round((cd_t / prompt_t) * 100.0, 1) if prompt_t > 0 else None
+        model_rows: List[Dict[str, Any]] = []
+        for name, m in b["models"].items():
+            m_in = m["input_tokens"]
+            m_cd = m["cached_tokens"]
+            m_out = m["output_tokens"]
+            m_tot = m_in + m_cd + m_out
+            m_prompt = m_in + m_cd
+            m_cache = round((m_cd / m_prompt) * 100.0, 1) if m_prompt > 0 else None
+            model_rows.append(
+                {
+                    "model": name,
+                    "requests": m["requests"],
+                    "input_tokens": m_in,
+                    "cached_tokens": m_cd,
+                    "output_tokens": m_out,
+                    "total_tokens": m_tot,
+                    "cache_hit_pct": m_cache,
+                    "last_used_at": m["last_used_at"],
+                }
+            )
+        model_rows.sort(key=lambda r: (-r["total_tokens"], -r["requests"], r["model"]))
+        return {
+            "started_at": b["started_at"],
+            "updated_at": b["updated_at"],
+            "requests": b["requests"],
+            "input_tokens": in_t,
+            "cached_tokens": cd_t,
+            "output_tokens": out_t,
+            "total_tokens": in_t + cd_t + out_t,
+            "cache_hit_pct": cache_pct,
+            "models": model_rows,
+        }
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "all_time": self._format_bucket(self._all_time),
+                "session": self._format_bucket(self._session),
+                "path": display_path(self.path),
+            }
+
+
+# ---------------------------------------------------------------------------
 # Event Hub (SSE fan-out to connected browser clients)
 # ---------------------------------------------------------------------------
 class EventHub:
@@ -569,14 +904,63 @@ class LiveStreamTracker:
     MAX_STREAMS = 32
     SPARKLINE_POINTS = 64
 
-    def __init__(self, hub: EventHub) -> None:
+    def __init__(self, hub: EventHub, usage: Optional[TokenUsageStore] = None) -> None:
         self.hub = hub
+        self.usage = usage
         self._lock = threading.Lock()
         self._streams: "collections.OrderedDict[str, Dict[str, Any]]" = collections.OrderedDict()
         self._sparkline: collections.deque = collections.deque(maxlen=self.SPARKLINE_POINTS)
         self._aggregate_peak: float = 0.0
         self._session_tokens: int = 0
         self._dirty = False
+
+    def _sync_usage_locked(self, rec: Dict[str, Any], server_model: Optional[str] = None) -> None:
+        if self.usage is None or rec["source"] != "client":
+            return
+        if server_model and server_model.strip():
+            clean_srv = server_model.strip()
+            if clean_srv != rec["model"]:
+                rec["model"] = clean_srv
+        desired_model = TokenUsageStore.normalize_model(rec["model"])
+        old_model = rec["_usage_model"]
+        if old_model and old_model != desired_model:
+            self.usage.reattribute_model(
+                old_model,
+                desired_model,
+                rec["_usage_req"],
+                rec["_usage_in"],
+                rec["_usage_cached"],
+                rec["_usage_out"],
+            )
+            rec["_usage_model"] = desired_model
+        elif not old_model:
+            rec["_usage_model"] = desired_model
+
+        should_count = (
+            rec["tokens"] > 0
+            or rec["prompt_tokens"] is not None
+            or rec["_authoritative_out"] is not None
+            or (rec["finished_at"] is not None and not rec["error"])
+        )
+        if not should_count:
+            return
+
+        pt = rec["prompt_tokens"] or 0
+        cd = min(pt, rec["cached_tokens"] or 0) if rec["cached_tokens"] is not None else 0
+        in_tok = max(0, pt - cd)
+        out_tok = rec["_authoritative_out"] if rec["_authoritative_out"] is not None else max(0, rec["tokens"])
+        req_cnt = 1
+
+        d_req = req_cnt - rec["_usage_req"]
+        d_in = in_tok - rec["_usage_in"]
+        d_cd = cd - rec["_usage_cached"]
+        d_out = out_tok - rec["_usage_out"]
+        if d_req or d_in or d_cd or d_out:
+            rec["_usage_req"] = req_cnt
+            rec["_usage_in"] = in_tok
+            rec["_usage_cached"] = cd
+            rec["_usage_out"] = out_tok
+            self.usage.record_delta(rec["_usage_model"], d_req=d_req, d_in=d_in, d_cached=d_cd, d_out=d_out)
 
     def start_stream(
         self,
@@ -592,7 +976,7 @@ class LiveStreamTracker:
         rec: Dict[str, Any] = {
             "id": sid,
             "title": clean_title or "Streaming request",
-            "model": model or "",
+            "model": (model or "").strip(),
             "source": source,  # "client" | "burst"
             "api_format": api_format,  # "openai" | "anthropic"
             "status": "prefill",  # "prefill" | "streaming" | "done" | "error"
@@ -613,6 +997,12 @@ class LiveStreamTracker:
             "error": None,
             "_events": collections.deque(),  # (timestamp, delta_tokens) for rolling 1.5s tok/s
             "_in_think_tag": False,
+            "_authoritative_out": None,
+            "_usage_model": "",
+            "_usage_req": 0,
+            "_usage_in": 0,
+            "_usage_cached": 0,
+            "_usage_out": 0,
         }
         with self._lock:
             self._streams[sid] = rec
@@ -707,6 +1097,7 @@ class LiveStreamTracker:
                 if cur_agg > self._aggregate_peak:
                     self._aggregate_peak = round(cur_agg, 1)
 
+            self._sync_usage_locked(rec, server_model=model)
             self._dirty = True
 
     def record_usage(
@@ -715,6 +1106,7 @@ class LiveStreamTracker:
         prompt_tokens: Optional[int] = None,
         completion_tokens: Optional[int] = None,
         cached_tokens: Optional[int] = None,
+        model: Optional[str] = None,
     ) -> None:
         with self._lock:
             rec = self._streams.get(sid)
@@ -728,14 +1120,19 @@ class LiveStreamTracker:
                 rec["cache_hit_pct"] = round(
                     min(100.0, (rec["cached_tokens"] / max(1, rec["prompt_tokens"])) * 100.0), 1
                 )
-            if completion_tokens is not None and completion_tokens > rec["tokens"]:
-                diff = int(completion_tokens) - rec["tokens"]
-                rec["tokens"] = int(completion_tokens)
-                self._session_tokens += diff
+            if completion_tokens is not None and completion_tokens >= 0:
+                ct_int = int(completion_tokens)
+                rec["_authoritative_out"] = ct_int
+                if ct_int > rec["tokens"]:
+                    diff = ct_int - rec["tokens"]
+                    rec["tokens"] = ct_int
+                    self._session_tokens += diff
+            self._sync_usage_locked(rec, server_model=model)
             self._dirty = True
 
     def finish_stream(self, sid: str, error: Optional[str] = None) -> None:
         now = time.time()
+        should_flush = False
         with self._lock:
             rec = self._streams.get(sid)
             if not rec:
@@ -753,7 +1150,11 @@ class LiveStreamTracker:
                     self._aggregate_peak = round(final_rate, 1)
                 if len(self._sparkline) == 0:
                     self._sparkline.append(round(final_rate, 1))
+            self._sync_usage_locked(rec)
+            should_flush = self.usage is not None and rec["source"] == "client"
             self._dirty = True
+        if should_flush and self.usage is not None:
+            self.usage.flush(force=True)
 
     def clear_finished(self) -> int:
         with self._lock:
@@ -1485,7 +1886,24 @@ class TapProxyState:
         self.server: Optional[http.server.ThreadingHTTPServer] = None
 
 
-def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
+def _extract_anthropic_usage(u: Dict[str, Any]) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    """Return (total_prompt_tokens, completion_tokens, cached_tokens) from Anthropic usage dict."""
+    raw_in = u.get("input_tokens")
+    cache_read = u.get("cache_read_input_tokens")
+    cache_create = u.get("cache_creation_input_tokens")
+    total_prompt: Optional[int] = None
+    if raw_in is not None or cache_read is not None or cache_create is not None:
+        total_prompt = max(0, int(raw_in or 0)) + max(0, int(cache_read or 0)) + max(0, int(cache_create or 0))
+    cached = max(0, int(cache_read)) if cache_read is not None else None
+    out = max(0, int(u["output_tokens"])) if u.get("output_tokens") is not None else None
+    return total_prompt, out, cached
+
+
+def make_tap_proxy_handler(
+    state: TapProxyState,
+    tracker: LiveStreamTracker,
+    fallback_model_fn: Optional[Any] = None,
+):
     HOP_BY_HOP = {
         "connection",
         "keep-alive",
@@ -1543,7 +1961,9 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                     rj = json.loads(body.decode("utf-8", errors="replace"))
                     if isinstance(rj, dict):
                         req_stream = bool(rj.get("stream"))
-                        req_model = str(rj.get("model") or "")
+                        req_model = str(rj.get("model") or "").strip()
+                        if not req_model and callable(fallback_model_fn):
+                            req_model = str(fallback_model_fn() or "").strip()
                         max_t = rj.get("max_tokens") or rj.get("max_completion_tokens")
                         max_t_int = int(max_t) if isinstance(max_t, int) and max_t > 0 else None
                         track_sid = tracker.start_stream(
@@ -1622,11 +2042,15 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                                     usage = ev.get("usage")
                                     if isinstance(usage, dict):
                                         det = usage.get("prompt_tokens_details") or {}
+                                        cached = det.get("cached_tokens") if isinstance(det, dict) else None
+                                        if cached is None:
+                                            cached = usage.get("cached_tokens")
                                         tracker.record_usage(
                                             track_sid,
                                             usage.get("prompt_tokens"),
                                             usage.get("completion_tokens"),
-                                            det.get("cached_tokens") if isinstance(det, dict) else None,
+                                            cached,
+                                            model=ev.get("model"),
                                         )
                                     choices = ev.get("choices") or []
                                     if choices:
@@ -1646,11 +2070,13 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                                     if etype == "message_start":
                                         msg_obj = ev.get("message") or {}
                                         u = msg_obj.get("usage") or {}
+                                        pt, ot, ct = _extract_anthropic_usage(u)
                                         tracker.record_usage(
                                             track_sid,
-                                            u.get("input_tokens"),
-                                            u.get("output_tokens"),
-                                            u.get("cache_read_input_tokens"),
+                                            pt,
+                                            ot,
+                                            ct,
+                                            model=msg_obj.get("model"),
                                         )
                                     elif etype == "content_block_delta":
                                         d = ev.get("delta") or {}
@@ -1660,8 +2086,9 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                                             tracker.record_delta(track_sid, reasoning_delta=d["thinking"], delta_tokens=1)
                                     elif etype == "message_delta":
                                         u = ev.get("usage") or {}
-                                        if u.get("output_tokens") is not None:
-                                            tracker.record_usage(track_sid, completion_tokens=u.get("output_tokens"))
+                                        pt, ot, ct = _extract_anthropic_usage(u)
+                                        if pt is not None or ot is not None or ct is not None:
+                                            tracker.record_usage(track_sid, pt, ot, ct)
                     if track_sid:
                         tracker.finish_stream(track_sid)
                 else:
@@ -1686,6 +2113,9 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                                 if is_openai_chat:
                                     u = rj.get("usage") or {}
                                     det = u.get("prompt_tokens_details") or {}
+                                    cached = det.get("cached_tokens") if isinstance(det, dict) else None
+                                    if cached is None:
+                                        cached = u.get("cached_tokens")
                                     choices = rj.get("choices") or []
                                     msg = choices[0].get("message") or {} if choices else {}
                                     tracker.record_delta(
@@ -1699,10 +2129,12 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                                         track_sid,
                                         u.get("prompt_tokens"),
                                         u.get("completion_tokens"),
-                                        det.get("cached_tokens") if isinstance(det, dict) else None,
+                                        cached,
+                                        model=rj.get("model"),
                                     )
                                 elif is_anthropic_msg:
                                     u = rj.get("usage") or {}
+                                    pt, ot, ct = _extract_anthropic_usage(u)
                                     txt = ""
                                     for blk in rj.get("content") or []:
                                         if isinstance(blk, dict) and blk.get("type") == "text":
@@ -1710,14 +2142,15 @@ def make_tap_proxy_handler(state: TapProxyState, tracker: LiveStreamTracker):
                                     tracker.record_delta(
                                         track_sid,
                                         content_delta=txt,
-                                        delta_tokens=int(u.get("output_tokens") or 1),
+                                        delta_tokens=int(ot or 1),
                                         model=rj.get("model"),
                                     )
                                     tracker.record_usage(
                                         track_sid,
-                                        u.get("input_tokens"),
-                                        u.get("output_tokens"),
-                                        u.get("cache_read_input_tokens"),
+                                        pt,
+                                        ot,
+                                        ct,
+                                        model=rj.get("model"),
                                     )
                             except Exception:
                                 pass
@@ -2192,8 +2625,9 @@ class MachineAllocator:
 class DashboardApp:
     def __init__(self, config_path: Path, api_port: int, web_port: int) -> None:
         self.settings = SettingsStore(config_path)
+        self.usage = TokenUsageStore(config_path.parent / "usage.json")
         self.hub = EventHub()
-        self.tracker = LiveStreamTracker(self.hub)
+        self.tracker = LiveStreamTracker(self.hub, usage=self.usage)
         self.logs = LogAndJobManager(self.hub)
         self.colab = ColabInspector(find_colab_bin())
         self.allocator = MachineAllocator(self.colab, self.logs, self.hub)
@@ -2203,6 +2637,9 @@ class DashboardApp:
         self.tap_state: Optional[TapProxyState] = None
         self._telemetry_cache: Dict[str, Any] = probe_model_server(api_port)
         self._stop_event = threading.Event()
+
+    def _current_model_id(self) -> Optional[str]:
+        return self._telemetry_cache.get("model_id")
 
     def start_tap_proxy(self) -> None:
         """Start transparent tap proxy on api_port if free, else attach on api_port+2."""
@@ -2217,7 +2654,10 @@ class DashboardApp:
                 state_file=state_file,
             )
             try:
-                srv = ReusableThreadingHTTPServer(("127.0.0.1", self.api_port), make_tap_proxy_handler(state, self.tracker))
+                srv = ReusableThreadingHTTPServer(
+                    ("127.0.0.1", self.api_port),
+                    make_tap_proxy_handler(state, self.tracker, fallback_model_fn=self._current_model_id),
+                )
                 state.server = srv
                 self.tap_state = state
                 try:
@@ -2257,7 +2697,10 @@ class DashboardApp:
                 web_port=self.web_port,
             )
             try:
-                srv = ReusableThreadingHTTPServer(("127.0.0.1", sec_port), make_tap_proxy_handler(state, self.tracker))
+                srv = ReusableThreadingHTTPServer(
+                    ("127.0.0.1", sec_port),
+                    make_tap_proxy_handler(state, self.tracker, fallback_model_fn=self._current_model_id),
+                )
                 state.server = srv
                 self.tap_state = state
                 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -2295,6 +2738,9 @@ class DashboardApp:
                 dirty = self.tracker.pop_dirty()
                 if dirty or snap["active_streams"] > 0:
                     self.hub.publish("streams_tick", snap)
+                if self.usage.pop_dirty():
+                    self.hub.publish("usage_tick", self.usage.snapshot())
+                self.usage.flush(force=False)
 
         def _telemetry_ticker() -> None:
             while not self._stop_event.is_set():
@@ -2344,6 +2790,7 @@ class DashboardApp:
             "saved_models": sorted(raw_settings.get("models", {}).keys()),
             "catalog": MODEL_CATALOG,
             "streams": self.tracker.snapshot(tick_sparkline=False),
+            "usage": self.usage.snapshot(),
         }
 
     def build_launch_cmd(self, body: Dict[str, Any]) -> List[str]:
@@ -2419,6 +2866,7 @@ class DashboardApp:
     def shutdown(self) -> None:
         self._stop_event.set()
         self.allocator.cancel()
+        self.usage.flush(force=True)
         if self.tap_state and self.tap_state.state_file:
             try:
                 sf = self.tap_state.state_file
@@ -2534,6 +2982,9 @@ def make_dashboard_handler(app: DashboardApp):
             if path == "/api/streams":
                 self._send_json(app.tracker.snapshot(tick_sparkline=False))
                 return
+            if path == "/api/usage":
+                self._send_json(app.usage.snapshot())
+                return
             if path == "/api/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -2547,6 +2998,8 @@ def make_dashboard_handler(app: DashboardApp):
                 try:
                     init_snap = app.tracker.snapshot(tick_sparkline=False)
                     self.wfile.write(f"event: streams_tick\ndata: {json.dumps(init_snap, separators=(',', ':'))}\n\n".encode("utf-8"))
+                    init_usage = app.usage.snapshot()
+                    self.wfile.write(f"event: usage_tick\ndata: {json.dumps(init_usage, separators=(',', ':'))}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     while not app._stop_event.is_set():
                         try:
@@ -2689,6 +3142,17 @@ def make_dashboard_handler(app: DashboardApp):
                 if path == "/api/streams/clear":
                     removed = app.tracker.clear_finished()
                     self._send_json({"ok": True, "removed": removed})
+                    return
+                if path == "/api/usage/reset":
+                    scope = str(body.get("scope") or "session")
+                    snap = app.usage.reset(scope)
+                    app.hub.publish("usage_tick", snap)
+                    app.logs.append(
+                        f"Reset {'all-time & session' if scope == 'all' else 'session'} token usage metrics",
+                        source="usage",
+                        level="info",
+                    )
+                    self._send_json({"ok": True, "usage": snap})
                     return
                 self._send_json({"error": "Not found"}, status=404)
             except Exception as exc:

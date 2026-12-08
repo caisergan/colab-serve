@@ -9,6 +9,7 @@ export type EventHandlers = Record<string, Handler | undefined> & {
 
 const EVENT_NAMES = [
   "streams_tick",
+  "usage_tick",
   "telemetry_tick",
   "allocate_state",
   "log_line",

@@ -2,9 +2,11 @@ import type {
   AllocatorState,
   LogEntry,
   ModelCatalogItem,
+  ModelUsageStats,
   OverviewResponse,
   SettingsDocument,
   StreamItem,
+  UsageBucket,
 } from "@/types";
 
 /**
@@ -127,6 +129,65 @@ function mkLog(level: LogEntry["level"], source: string, message: string, ts = n
   return { id: logId++, ts, level, source, message };
 }
 
+function mkUsageBucket(models: Array<{ model: string; requests: number; input: number; cached: number; output: number; last: number }>, started: number): UsageBucket {
+  const rows: ModelUsageStats[] = models
+    .map((m) => {
+      const prompt = m.input + m.cached;
+      return {
+        model: m.model,
+        requests: m.requests,
+        input_tokens: m.input,
+        cached_tokens: m.cached,
+        output_tokens: m.output,
+        total_tokens: m.input + m.cached + m.output,
+        cache_hit_pct: prompt > 0 ? Math.round((m.cached / prompt) * 1000) / 10 : null,
+        last_used_at: m.last,
+      };
+    })
+    .sort((a, b) => b.total_tokens - a.total_tokens);
+  const input_tokens = rows.reduce((s, r) => s + r.input_tokens, 0);
+  const cached_tokens = rows.reduce((s, r) => s + r.cached_tokens, 0);
+  const output_tokens = rows.reduce((s, r) => s + r.output_tokens, 0);
+  const requests = rows.reduce((s, r) => s + r.requests, 0);
+  const prompt = input_tokens + cached_tokens;
+  return {
+    started_at: started,
+    updated_at: rows.length ? Math.max(...rows.map((r) => r.last_used_at ?? started)) : null,
+    requests,
+    input_tokens,
+    cached_tokens,
+    output_tokens,
+    total_tokens: input_tokens + cached_tokens + output_tokens,
+    cache_hit_pct: prompt > 0 ? Math.round((cached_tokens / prompt) * 1000) / 10 : null,
+    models: rows,
+  };
+}
+
+function addMockUsage(bucket: UsageBucket, model: string, dReq: number, dIn: number, dCached: number, dOut: number, ts: number) {
+  bucket.requests += dReq;
+  bucket.input_tokens += dIn;
+  bucket.cached_tokens += dCached;
+  bucket.output_tokens += dOut;
+  bucket.total_tokens = bucket.input_tokens + bucket.cached_tokens + bucket.output_tokens;
+  const prompt = bucket.input_tokens + bucket.cached_tokens;
+  bucket.cache_hit_pct = prompt > 0 ? Math.round((bucket.cached_tokens / prompt) * 1000) / 10 : null;
+  bucket.updated_at = ts;
+  let row = bucket.models.find((m) => m.model === model);
+  if (!row) {
+    row = { model, requests: 0, input_tokens: 0, cached_tokens: 0, output_tokens: 0, total_tokens: 0, cache_hit_pct: null, last_used_at: ts };
+    bucket.models.push(row);
+  }
+  row.requests += dReq;
+  row.input_tokens += dIn;
+  row.cached_tokens += dCached;
+  row.output_tokens += dOut;
+  row.total_tokens = row.input_tokens + row.cached_tokens + row.output_tokens;
+  const mPrompt = row.input_tokens + row.cached_tokens;
+  row.cache_hit_pct = mPrompt > 0 ? Math.round((row.cached_tokens / mPrompt) * 1000) / 10 : null;
+  row.last_used_at = ts;
+  bucket.models.sort((a, b) => b.total_tokens - a.total_tokens);
+}
+
 type Scenario = "live" | "offline" | "search";
 
 class MockBackend {
@@ -230,6 +291,27 @@ class MockBackend {
           : Array(60).fill(0),
         streams: [],
       },
+      usage: {
+        all_time: mkUsageBucket(
+          [
+            { model: "qwen4-35b-a3b-uncensored-nvfp4", requests: 214, input: 412_800, cached: 5_840_200, output: 196_400, last: t - 4 },
+            { model: "glm-5.3-flash-uncensored", requests: 48, input: 168_400, cached: 1_420_600, output: 74_200, last: t - 1800 },
+            { model: "qwen4-35b-a3b-uncensored-gguf", requests: 29, input: 94_100, cached: 612_000, output: 38_900, last: t - 5400 },
+            { model: "deepseek-v4.1-flash-1017-abliterated", requests: 11, input: 58_300, cached: 294_000, output: 24_600, last: t - 12400 },
+          ],
+          t - 86400 * 5
+        ),
+        session: online
+          ? mkUsageBucket(
+              [
+                { model: "qwen4-35b-a3b-uncensored-nvfp4", requests: 27, input: 52_400, cached: 794_200, output: 28_600, last: t - 4 },
+                { model: "glm-5.3-flash-uncensored", requests: 5, input: 19_200, cached: 148_000, output: 8_400, last: t - 420 },
+              ],
+              t - 900
+            )
+          : mkUsageBucket([], t - 900),
+        path: "~/.config/colab-serve/usage.json",
+      },
     };
 
     const base = t - 900;
@@ -323,6 +405,14 @@ class MockBackend {
           s.ttft_ms = Math.round(s.duration_s * 1000);
           s.cached_tokens = Math.round((s.prompt_tokens || 0) * (0.9 + Math.random() * 0.09));
           s.cache_hit_pct = Math.round(((s.cached_tokens || 0) / (s.prompt_tokens || 1)) * 1000) / 10;
+          if (s.source === "client") {
+            const pt = s.prompt_tokens || 0;
+            const cd = s.cached_tokens || 0;
+            const fresh = Math.max(0, pt - cd);
+            const ts = now();
+            addMockUsage(ov.usage.all_time, s.model, 1, fresh, cd, 0, ts);
+            addMockUsage(ov.usage.session, s.model, 1, fresh, cd, 0, ts);
+          }
         }
         continue;
       }
@@ -335,7 +425,14 @@ class MockBackend {
       s.peak_tok_s = Math.max(s.peak_tok_s, rate);
       agg += rate;
       const add = Math.round(rate / 2);
+      const prevTokens = s.tokens;
       s.tokens = Math.min(tgt.target, s.tokens + add);
+      const deltaOut = s.tokens - prevTokens;
+      if (s.source === "client" && deltaOut > 0) {
+        const ts = now();
+        addMockUsage(ov.usage.all_time, s.model, 0, 0, 0, deltaOut, ts);
+        addMockUsage(ov.usage.session, s.model, 0, 0, 0, deltaOut, ts);
+      }
       s.content_text = tgt.text.slice(0, Math.round((s.tokens / tgt.target) * tgt.text.length));
       s.progress = s.tokens / tgt.target;
       if (s.tokens >= tgt.target) {
@@ -432,6 +529,7 @@ class MockBackend {
 
     if (this.tick % 2 === 0) {
       this.emit("streams_tick", JSON.parse(JSON.stringify(st)));
+      this.emit("usage_tick", JSON.parse(JSON.stringify(ov.usage)));
       this.emit("telemetry_tick", {
         server: { ...ov.server },
         proxy: ov.proxy,
@@ -598,6 +696,17 @@ class MockBackend {
       const before = ov.streams.streams.length;
       ov.streams.streams = ov.streams.streams.filter((s) => s.status === "streaming" || s.status === "prefill");
       return { ok: true, removed: before - ov.streams.streams.length };
+    }
+    if (path === "/api/usage") {
+      return JSON.parse(JSON.stringify(ov.usage));
+    }
+    if (path === "/api/usage/reset") {
+      const scope = body.scope === "all" ? "all" : "session";
+      const ts = now();
+      ov.usage.session = mkUsageBucket([], ts);
+      if (scope === "all") ov.usage.all_time = mkUsageBucket([], ts);
+      this.emit("usage_tick", JSON.parse(JSON.stringify(ov.usage)));
+      return { ok: true, usage: JSON.parse(JSON.stringify(ov.usage)) };
     }
     throw new Error(`Mock: unhandled ${method} ${path}`);
   }
