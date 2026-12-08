@@ -1,7 +1,9 @@
 {
   "modelThinkingLevels": {
     "local/qwen4-35b-a3b-uncensored-nvfp4": "high",
-    "local/qwen4-35b-a3b-uncensored-q8_0": "high"
+    "local/qwen4-35b-a3b-uncensored-q8_0": "high",
+    "local/glm-5.3-flash-sc-3.10bpw": "high",
+    "local/glm-5.3-flash-uncensored-3.05bpw": "high"
   },
   "compaction": {
     "enabled": true,
