@@ -66,13 +66,13 @@ cd colab-serve
 |---|---|---|---|---|---|---|
 | **Daily coding & 1–32 parallel agents (`pi`, Codex, Claude Code)** | **`qwen4-nvfp4`** ★ | **G4 only** (Blackwell 96 GB) | **~130–200 tok/s solo**; **450–775 tok/s aggregate** across concurrent agents (DFlash2 + RadixCache) | **262K** (up to 1M), **~1.05M–1.1M BF16 KV** | ~4–6 min cold (47 GB + SGLang `cu130`); ~45s warm | Best overall speed, cost (`12.35 CU/hr`), and multi-agent cache hit rate (`95–99%`). API-only. |
 | **Images / Vision, Browser Web UI, or H100 / A100 GPUs** | **`qwen4`** | **G4 / H100 / A100** | Fast single & 4–8 slot unified KV (`llama.cpp` + MTP) | **131K–524K** (`--kv-unified`, `q8_0` KV) | ~2–4 min cold (~15–25s prebuilt CUDA-12.8 binary + 23–60 GB GGUF) | Pick this when G4 is unavailable, you need multimodal vision (`mmproj` BF16), or you want a built-in Web UI. |
-| **Harder frontier reasoning / large refactors (321B MoE)** | **`glm53`** | **G4 / H100** | **99–188 tok/s solo**; **141–165 tok/s aggregate (`c=8`)** | **131K–262K** (`k8v4` solo / `int8` streaming) | ~5–8 min cold (98–154 GiB EXL3 + Maya v3 build) | Noticeably stronger reasoning than 35B models; supports `2.51`, `3.05`, and `4.05` bpw EXL3 tiers + Multi-DFlash2. |
+| **Harder frontier reasoning / 2–4 parallel agents (321B MoE)** | **`glm53`** | **G4 / H100** | **99–188 tok/s solo**; batched 2–4 agent Multi-DFlash2 `Q6_K` (`--profile agents` default, 4 slots) | **131K–262K** (64K VRAM `int8` KV + 32 RAM checkpoints + 16 `/dev/shm` slots) | ~5–8 min cold (`sc_3.10bpw` 119.2 GiB EXL3 + Maya v3 build) | Noticeably stronger reasoning than 35B models; defaults to `--variant stock` (`sc_3.10bpw`, `glm-5.3-flash-sc-3.10bpw`) with 1-click `--variant uncensored` (`3.05bpw`) + `PREFIX_CUT` / `SNAP_GEN`. |
 | **Maximum intelligence on hardest tasks (748B)** | **`ds41`** | **G4** (176 GiB RAM + SSD split) | Slower than Qwen4/GLM, highest raw capability | **131K–262K** (`SLOT_KEEP=1`, `DS4_INDEX_TC=1`) | **~10–15 min cold** (114 GB RAM + 161 GB SSD parallel pull) | **Gated Hugging Face repo** — requires accepting terms and setting `HF_TOKEN` in `.env` before launch. |
 
 ### Quick Decision Guide
 - **Not sure where to start?** Run `./start.sh` and press **Enter twice** → launches **`qwen4-nvfp4`** on Colab G4.
 - **Colab G4 out of capacity, or need screenshot/image input?** Run `./start.sh qwen4 --gpu auto` (automatically tries `G4 → H100` with Vision + MTP + Web UI).
-- **Need a 300B+ frontier brain without waiting for a 275 GB download?** Run `./start.sh glm53 2.51` (or `--profile concur --parallel 8` for multi-agent).
+- **Need a 300B+ frontier brain for 2–4 parallel coding agents?** Run `./start.sh glm53` (defaults to `--variant stock` `sc_3.10bpw` + `--profile agents` with 4 slots; add `--variant uncensored` for abliterated `3.05bpw`).
 - **Need maximum 748B capability and have an `HF_TOKEN`?** Put `HF_TOKEN=hf_...` in `.env` and run `./start.sh ds41`.
 
 ---
@@ -88,11 +88,11 @@ Once the launcher prints `READY (200 OK)`:
 
 ### Recommended `pi` Harness Setup (Ready-to-Use Templates in `extras/pi/`)
 
-If you use [`pi`](https://github.com/badlogic/pi-mono) (standalone or inside MonoCode) with Qwen4, **do not skip [`extras/pi/`](./extras/pi/README.md)** — it includes sanitized templates and an extension that solve two real Qwen4 multi-agent failure modes:
+If you use [`pi`](https://github.com/badlogic/pi-mono) (standalone or inside MonoCode) with **Qwen4** or **GLM-5.3-Flash**, **do not skip [`extras/pi/`](./extras/pi/README.md)** — it includes sanitized templates and an extension that solve real multi-agent failure modes:
 
-1. **Anti-loop sampling (`extras/pi/models.example.json`):** Maps `max → high` and sets `temperature=1.0, top_p=0.95, top_k=20, presence_penalty=0.35`. Avoid `reasoning_effort="xhigh"` with `presence_penalty=0` on long tool loops, as Qwen4 can burn 32K thinking tokens without emitting a final reply.
-2. **Early compaction threshold (`extras/pi/settings.example.json`):** Sets `reserveTokens: 98304` (~164K compaction threshold on a 262K context window) so sessions compact cleanly before quality degrades.
-3. **3–8s non-thinking compaction (`extras/pi/qwen4-fast-compaction.ts`):** Intercepts `session_before_compact` **only** for `local/qwen4*` models and summarizes with `enable_thinking: false`, `presence_penalty: 1.5`, and parallel split-turn calls — avoiding 30–70s reasoning compactions that trip 15s RPC timeouts.
+1. **Model-tuned sampling & prefix sharing (`extras/pi/models.example.json`):** For Qwen4, maps `max → high` and sets `temperature=1.0, top_p=0.95, top_k=20, presence_penalty=0.35` to prevent 32K thinking loops. For GLM-5.3-Flash (`glm-5.3-flash-sc-3.10bpw` and `glm-5.3-flash-uncensored-3.05bpw`), uses Z.ai's `temperature=1.0, top_p=0.95`, `clear_thinking: false`, and maps `medium`/`high`/`xhigh → high` so all 2–4 agents share token 2 (`<|system|>Reasoning Effort: High`) and hit Maya's `PREFIX_CUT` cache on every turn.
+2. **Uniform thinking levels & early compaction (`extras/pi/settings.example.json`):** Defaults all four local models to `"high"` and sets `reserveTokens: 98304` (~164K compaction threshold on Qwen4's 262K window) so sessions compact cleanly before quality degrades.
+3. **3–8s non-thinking compaction (`extras/pi/qwen4-fast-compaction.ts`):** Intercepts `session_before_compact` **only** for `local/qwen4*` and `local/glm-5.3*` / `local/glm53*` models and summarizes without thinking (`enable_thinking: false`, plus `reasoning_effort: "none"` for GLM-5.3-Flash, and parallel split-turn calls) — avoiding 30–70s+ reasoning compactions that trip 15s RPC timeouts.
 
 See [`extras/pi/README.md`](./extras/pi/README.md) for copy-paste install commands.
 
@@ -131,10 +131,11 @@ claude
 ./start.sh qwen4 --gpu h100 --parallel 4 --bench           # Force H100 80 GB (~15-25s prebuilt engine setup)
 ./start.sh qwen4 q4_k_m --gpu a100 --ctx 262144            # Compact 4-bit quant on A100
 
-# 3. GLM-5.3-Flash Uncensored 321B-A18B (Project Maya Maxrio9 v3 + Multi-DFlash2)
-./start.sh glm53 2.51                                      # 2.51 bpw EXL3 solo on G4 (99-188 tok/s)
-./start.sh glm53 2.51 --profile concur --parallel 8 --bench # 8 concurrent agents via batched multi-slot DFlash2
-./start.sh glm53 3.05 --profile prefill-fast --ctx 262144  # TF32/BF16-TC prefill + int8 streaming KV
+# 3. GLM-5.3-Flash 321B-A18B (Project Maya Maxrio9 v3 + Multi-DFlash2 Q6_K)
+./start.sh glm53                                            # Default: --variant stock (sc_3.10bpw) + --profile agents (4 slots, 2-4 agents)
+./start.sh glm53 --variant uncensored                       # 1-click switch to abliterated 3.05bpw (glm-5.3-flash-uncensored-3.05bpw)
+./start.sh glm53 2.51 --profile single                      # Compact 2.51/2.60 bpw solo on G4 (99-188 tok/s)
+./start.sh glm53 --profile concur --parallel 8 --bench      # 8 concurrent agents via batched multi-slot DFlash2
 
 # 4. DeepSeek-V4.1-Flash Abliterated 748B (Project Maya DS4, gated repo: needs HF_TOKEN)
 ./start.sh ds41 --drafter xs2                              # Solo on G4 (parallel tmpfs RAM + /content SSD pull)
@@ -193,8 +194,9 @@ You can also invoke `./tunnel.sh [SESSION] [PORT] [--bg] [--bench]` and `./stop.
 - `--profile <name>`:
   - `qwen4-nvfp4`: `speed` *(default — Marlin W4A16, lowest latency for 1–8 agents)* | `concur` (`flashinfer_cutlass` W4A4, peak 8–32 agent throughput)
   - `qwen4`: `speed` *(default — `--parallel 4`)* | `concur` (`--parallel 8`, `--kv-unified`)
-  - `glm53`: `single` *(default)* | `concur` (`--parallel 8`) | `prefill-fast` (TF32/BF16-TC prefill, `--engine v3` only)
+  - `glm53`: `agents` *(default — 4 parallel slots for 2–4 agents, full Maxrio9 v3 multi-row batching, DFlash2 `Q6_K`, 64K VRAM `int8` KV, 32 RAM checkpoints, `/dev/shm` slots, `PREFIX_CUT` + `SNAP_GEN`)* | `single` | `concur` (`--parallel 8`) | `prefill-fast` (TF32/BF16-TC prefill, `--engine v3` only)
   - `ds41`: `single` *(default)* | `concur` (`--parallel 4`)
+- `--variant stock|uncensored` *(`glm53`)*: `stock` *(default — `turboderp/GLM-5.3-Flash-exl3` self-calibrated `sc_3.10bpw`, model ID `glm-5.3-flash-sc-3.10bpw`; also `sc_2.60bpw`, `sc_4.10bpw`)* | `uncensored` (`MikeRoz/GLM-5.3-Flash-Uncensored-3.05bpw-h6-exl3`, model ID `glm-5.3-flash-uncensored-3.05bpw`; also `2.51bpw`, `4.05bpw`).
 - `--gpu auto|g4|h100|a100`: Select accelerator (`auto` rotates `G4 → H100`, customizable via `COLAB_GPU_ORDER="G4 H100 A100"`). `qwen4-nvfp4` strictly requires Blackwell (`G4`) and rejects incompatible GPUs locally before allocating any VM.
 - `--hicache` / `--hicache-gb <N>` / `--no-hicache` *(`qwen4-nvfp4`)*: Opt-in SGLang CPU RAM L2 hierarchical KV cache (`--hicache` auto-sizes up to `120 GiB` of Colab G4's 176 GiB RAM for multi-session prefix retention). Off by default so the default boot stays 100% live-verified.
 - `--bench` / `--no-bench` / `--bench-concur <1..32>`: Runs (or suppresses) a live streaming TTFT + tok/s smoke test right after the tunnel reports `200 OK`.
@@ -235,7 +237,9 @@ Serves [`AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF`](https://huggingface.co/Atomi
 | `iq2_xs` / `iq2_xxs` | `AD-IQ2_XS` / `XXS` | 23–24 GB | 76.8–79.6% | Ultra-compact / lowest refusals |
 
 ### 3. `glm53` & `ds41` — Project Maya Frontier MoEs
-- **`glm53`** (`MikeRoz/GLM-5.3-Flash-Uncensored-{2.51,3.05,4.05}bpw-h6-exl3`): Uses **Maxrio9 v3** (`glm53-dflash-opt-v3`) by default (`--engine stock` falls back to `mw00/project-maya`). Supports `--profile single`, `--profile concur` (batched 8-slot CUDA-graphed DFlash2), and `--profile prefill-fast`.
+- **`glm53`**: Defaults to `--variant stock` ([`turboderp/GLM-5.3-Flash-exl3`](https://huggingface.co/turboderp/GLM-5.3-Flash-exl3) self-calibrated `sc_3.10bpw`, 119.2 GiB, model ID `glm-5.3-flash-sc-3.10bpw`; also `sc_2.60bpw` / `sc_4.10bpw`) with a 1-click switch to `--variant uncensored` (`MikeRoz/GLM-5.3-Flash-Uncensored-3.05bpw-h6-exl3`, model ID `glm-5.3-flash-uncensored-3.05bpw`; also `2.51bpw` / `4.05bpw`). Runs **Maxrio9 v3** (`glm53-dflash-opt-v3`, `--engine stock` falls back to `mw00/project-maya`) with `--profile agents` (4 parallel slots for 2–4 agents) by default:
+  - **Speculative decoding & batching:** DFlash2 `Q6_K` (`MULTI_DFLASH_MAX=4 / CAP=32`), full multi-row GPU batching (`GROUP_EXPERTS`, `ROWS_BATCH`, `ROWS_ATTN`, `ROWS_SMALL`, `SKIP_EMPTY`, `WIN_EARLY_ROUTE`, `WIN_ROUTE_GLOBAL`, `WIN_ROUTE_PARW/PARX`, `WIN_SCRATCH_16`), balanced PCIe+CPU (`WIN_ALLCPU_MAX_T=8`, `PROMOTE_MIN=4`), and Tensor-Core prefill (`PRESTAGE_PROP`, `PREFILL_W16_CACHE`, `PREFILL_BF16_TC`, `SGEMM_TF32`, `mma64`, `KDA_CHUNK=2`).
+  - **KV cache, slots & prefix sharing:** 64K VRAM-resident `int8` KV, 32 RAM checkpoints (`MULTI_CKPTS=1, CKPTS=8`), 16 conversation slots (`SLOT_DIR=/dev/shm/maya-slots` when RAM headroom allows, `SLOT_MIN=512`, `SLOT_KEEP=1`), `PREFIX_CUT=1`, `SNAP_GEN=1`, and server default `"reasoning_effort": "high"`. Also supports `--profile single`, `--profile concur`, and `--profile prefill-fast`.
 - **`ds41`** (`orcarouter/DeepSeek-V4.1-Flash-1017-abliterated-GGUF`): Splits the 748B Mix-128G backbone into `tmpfs` RAM (114 GB) and Q6_K Engram onto `/content` SSD (161 GB) in parallel with compiling `maya-ds4`, with `DS4_INDEX_TC=1` and `MAYA_DS4_SLOT_KEEP=1`. Requires accepting terms on Hugging Face and saving `HF_TOKEN=hf_...` in `.env`.
 
 ---
@@ -251,7 +255,7 @@ colab-serve/
 │   └── server.py            # Stdlib Python 3 dashboard server, SSE tap proxy & GPU machine allocator
 ├── web/                     # React + Tailwind v4 + shadcn/ui dashboard source & prebuilt dist/
 ├── extras/
-│   └── pi/                  # Ready-to-use pi harness configs & Qwen4 fast-compaction extension
+│   └── pi/                  # Ready-to-use pi harness configs & Qwen4/GLM-5.3 fast-compaction extension
 │       ├── README.md
 │       ├── models.example.json
 │       ├── settings.example.json

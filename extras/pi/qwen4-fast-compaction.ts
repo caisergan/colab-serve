@@ -1,15 +1,16 @@
 // @ts-nocheck
 /**
- * Fast, reliable compaction for local Qwen4 models (NVFP4 / Q8_0).
+ * Fast, reliable compaction for local Qwen4 (NVFP4 / Q8_0) and GLM-5.3-Flash (Maya v3) models.
  *
  * Why this exists:
  *  - Pi's built-in compaction inherits the session's active thinking level (high/max),
- *    causing Qwen4 to burn 9K-25K reasoning tokens (30-70s) per summary — tripping
- *    MonoCode's 15s Pi RPC timeout or hitting the 32K output cap (stopReason="length").
- *  - This extension intercepts `session_before_compact` ONLY for `local/qwen4*` models
- *    and summarizes with `enable_thinking: false` + Qwen4's official non-thinking
- *    anti-loop sampling (`temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5`),
- *    parallel split-turn execution, and no tool schema (~3-6s total, zero thinking loops).
+ *    causing local reasoning models to burn 9K-32K reasoning tokens (30-70s+) per summary —
+ *    tripping MonoCode's 15s Pi RPC timeout or hitting the 32K output cap (stopReason="length").
+ *  - This extension intercepts `session_before_compact` ONLY for `local/qwen4*` and
+ *    `local/glm-5.3*` / `local/glm53*` models and summarizes with non-thinking sampling,
+ *    parallel split-turn execution, and no tool schema (~3-8s total, zero thinking loops):
+ *      - Qwen4: `enable_thinking: false`, `temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5`
+ *      - GLM-5.3-Flash: `reasoning_effort: "none"` + `enable_thinking: false`, `temperature: 0.7, top_p: 0.9`
  */
 
 const TOOL_RESULT_MAX_CHARS = 1200;
@@ -268,36 +269,55 @@ function mergeUsage(a: any, b: any) {
   };
 }
 
-async function callQwen4NonThinking(
+async function callLocalNonThinking(
   endpointUrl: string,
   apiKey: string,
   modelId: string,
+  isGlm53: boolean,
   promptText: string,
   maxTokens: number,
   signal: AbortSignal | undefined,
 ): Promise<{ text: string; finishReason: string; usage: any }> {
+  const payload = isGlm53
+    ? {
+        model: modelId,
+        messages: [
+          { role: "system", content: SUMMARIZATION_SYSTEM_PROMPT },
+          { role: "user", content: promptText },
+        ],
+        max_tokens: maxTokens,
+        temperature: 0.7,
+        top_p: 0.9,
+        reasoning_effort: "none",
+        stream: false,
+        chat_template_kwargs: {
+          enable_thinking: false,
+        },
+      }
+    : {
+        model: modelId,
+        messages: [
+          { role: "system", content: SUMMARIZATION_SYSTEM_PROMPT },
+          { role: "user", content: promptText },
+        ],
+        max_tokens: maxTokens,
+        temperature: 0.7,
+        top_p: 0.8,
+        top_k: 20,
+        presence_penalty: 1.5,
+        stream: false,
+        chat_template_kwargs: {
+          enable_thinking: false,
+        },
+      };
+
   const res = await fetch(endpointUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({
-      model: modelId,
-      messages: [
-        { role: "system", content: SUMMARIZATION_SYSTEM_PROMPT },
-        { role: "user", content: promptText },
-      ],
-      max_tokens: maxTokens,
-      temperature: 0.7,
-      top_p: 0.8,
-      top_k: 20,
-      presence_penalty: 1.5,
-      stream: false,
-      chat_template_kwargs: {
-        enable_thinking: false,
-      },
-    }),
+    body: JSON.stringify(payload),
     signal,
   });
 
@@ -319,6 +339,7 @@ async function summarizeWithRetry(
   endpointUrl: string,
   apiKey: string,
   modelId: string,
+  isGlm53: boolean,
   messages: any[],
   previousSummary: string | undefined,
   customInstructions: string | undefined,
@@ -342,10 +363,11 @@ async function summarizeWithRetry(
   };
 
   const firstMaxTokens = isTurnPrefix ? 1200 : 2560;
-  const first = await callQwen4NonThinking(
+  const first = await callLocalNonThinking(
     endpointUrl,
     apiKey,
     modelId,
+    isGlm53,
     buildPrompt(MAX_CONVERSATION_CHARS, false),
     firstMaxTokens,
     signal,
@@ -355,10 +377,11 @@ async function summarizeWithRetry(
   }
 
   // Retry once with stricter brevity & trimmed middle context if truncated or empty
-  const second = await callQwen4NonThinking(
+  const second = await callLocalNonThinking(
     endpointUrl,
     apiKey,
     modelId,
+    isGlm53,
     buildPrompt(RETRY_CONVERSATION_CHARS, true),
     isTurnPrefix ? 900 : 1800,
     signal,
@@ -369,7 +392,7 @@ async function summarizeWithRetry(
   if (first.text) {
     return { text: first.text, usage: first.usage };
   }
-  throw new Error("Qwen4 fast compaction returned empty summary");
+  throw new Error(`${isGlm53 ? "GLM-5.3" : "Qwen4"} fast compaction returned empty summary`);
 }
 
 export default function (pi: any) {
@@ -378,7 +401,10 @@ export default function (pi: any) {
     if (!model || model.provider !== "local" || typeof model.id !== "string") {
       return undefined;
     }
-    if (!model.id.toLowerCase().startsWith("qwen4")) {
+    const lowerId = model.id.toLowerCase();
+    const isQwen4 = lowerId.startsWith("qwen4");
+    const isGlm53 = lowerId.startsWith("glm-5.3") || lowerId.startsWith("glm53");
+    if (!isQwen4 && !isGlm53) {
       return undefined;
     }
     const baseUrl = typeof model.baseUrl === "string" ? model.baseUrl.replace(/\/+$/, "") : "";
@@ -420,6 +446,7 @@ export default function (pi: any) {
               endpointUrl,
               apiKey,
               model.id,
+              isGlm53,
               messagesToSummarize,
               prep.previousSummary,
               event.customInstructions,
@@ -433,6 +460,7 @@ export default function (pi: any) {
             endpointUrl,
             apiKey,
             model.id,
+            isGlm53,
             turnPrefixMessages,
             undefined,
             event.customInstructions,
@@ -451,6 +479,7 @@ export default function (pi: any) {
           endpointUrl,
           apiKey,
           model.id,
+          isGlm53,
           messagesToSummarize,
           prep.previousSummary,
           event.customInstructions,

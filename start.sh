@@ -7,7 +7,7 @@
 # Supported models (pick based on GPU & workload):
 #   - qwen4-nvfp4 [★ Recommended · G4]   Qwen4-35B-A3B Uncensored NVFP4 via SGLang + DFlash2 + RadixCache (8-32 agents, fastest coder)
 #   - qwen4       [G4 / H100 / A100]     Qwen4-35B-A3B Uncensored GGUF via prebuilt llama.cpp (Vision + Web UI + H100/A100 fallback)
-#   - glm53       [321B · G4 / H100]     GLM-5.3-Flash Uncensored 321B-A18B EXL3 via Maxrio9 v3 / stock Maya + Multi-DFlash2 (1-8 agents)
+#   - glm53       [321B · G4 / H100]     GLM-5.3-Flash 321B-A18B EXL3 (Self-Calibrated stock / Uncensored) via Maxrio9 v3 / stock Maya + Multi-DFlash2 (1-8 agents, default 4)
 #   - ds41        [748B · G4, HF_TOKEN]  DeepSeek-V4.1-Flash Abliterated 748B Mix-128G via Project Maya (max intelligence, long download)
 #
 # Usage:
@@ -19,7 +19,7 @@
 #   ./start.sh stop [SESSION]                                      # Stop an active Colab VM & local tunnel
 #   ./start.sh qwen4-nvfp4 [--profile speed|concur] [--spec dflash|nextn|none] [--no-dflash] [--kv bf16|fp8_e4m3|fp8_e5m2] [--moe-backend auto|marlin|cutlass|flashinfer_cutlass] [--hicache|--hicache-gb N] [--gpu g4] [--ctx 262144] [--bg] [--bench]
 #   ./start.sh qwen4 [q8_0|q6_k|q5_k_m|q4_k_m|iq4_xs|iq3_s|iq2_xs|iq2_xxs] [--profile speed|concur] [--engine prebuilt|source] [--parallel 1..8] [--kv q8_0|bf16|f16] [--gpu auto|g4|h100|a100] [--ctx 131072] [--reasoning auto|on|off] [--no-vision] [--no-mtp] [--bg] [--bench]
-#   ./start.sh glm53 [2.51|3.05|4.05] [--engine v3|stock] [--profile single|concur|prefill-fast] [--parallel 1..8] [--kv auto|int8|k8v4] [--gpu g4|h100|auto] [--ctx 131072|262144] [--bg] [--bench]
+#   ./start.sh glm53 [2.51|2.60|3.05|3.10|4.05|4.10] [--variant stock|uncensored] [--engine v3|stock] [--profile agents|single|concur|prefill-fast] [--parallel 1..8] [--kv auto|int8|k8v4] [--gpu g4|h100|auto] [--ctx 131072|262144] [--bg] [--bench]
 #   ./start.sh ds41 [--profile single|concur] [--parallel 1..8] [--drafter xs2|full|none] [--gpu g4|h100|auto] [--ctx 131072|262144] [--bg] [--bench]
 #   ./start.sh [model options...] [--port 18100] [--session colab-g4] [--bg|--fg] [--bench|--no-bench] [--bench-concur N] [--wait|--no-wait] [--notify|--no-notify] [--no-preset] [--dry-run]
 #
@@ -33,8 +33,9 @@
 #   ./start.sh qwen4-nvfp4 --profile concur --bench # Heavy 8-32 pi agent swarm (flashinfer_cutlass + live benchmark)
 #   ./start.sh qwen4                               # Qwen4 Q8_0, prebuilt CUDA-12.8 binary, --parallel 4 --kv-unified + Vision + Web UI
 #   ./start.sh qwen4 --gpu h100                    # Force H100 80 GB HBM3 (prebuilt CUDA-12.8, ~15s engine setup)
-#   ./start.sh glm53 2.51 --profile concur --parallel 8  # GLM-5.3-Flash Maxrio9 v3 Multi-Slot DFlash2 (8 agents)
-#   ./start.sh glm53 3.05 --profile prefill-fast   # GLM-5.3-Flash v3 with TF32/BF16-TC prefill acceleration
+#   ./start.sh glm53                               # GLM-5.3-Flash Self-Calibrated sc_3.10bpw, Maxrio9 v3, 4-agent profile (G4)
+#   ./start.sh glm53 --variant uncensored 2.51 --profile concur --parallel 8  # GLM-5.3-Flash Uncensored 8-agent swarm
+#   ./start.sh glm53 3.10 --profile prefill-fast   # GLM-5.3-Flash v3 single-slot with TF32/BF16-TC prefill acceleration
 #   ./start.sh ds41 --drafter xs2 --profile concur # DeepSeek-V4.1-Flash Abliterated (parallel RAM+SSD download, SLOT_KEEP=1)
 #   ./start.sh qwen4-nvfp4 --no-preset --dry-run   # Ignore saved presets & show built-in plan without starting a VM
 #
@@ -95,8 +96,10 @@ PARALLEL=""
 PARALLEL_EXPLICIT="0"
 KV_ARG=""
 KV_EXPLICIT="0"
-GLM_TIER="2.51"
+GLM_TIER="3.05"
 GLM_TIER_EXPLICIT="0"
+GLM_VARIANT="stock"
+GLM_VARIANT_EXPLICIT="0"
 QWEN_QUANT="q8_0"
 QUANT_EXPLICIT="0"
 QWEN_REASONING="auto"
@@ -279,9 +282,32 @@ while [ $# -gt 0 ]; do
       ;;
     --menu|-i|--interactive)
       FORCE_MENU="1"; shift ;;
-    2.51|3.05|4.05)
+    2.51|2.60)
       MODEL_FAMILY="glm53"; MODEL_EXPLICIT="1"
-      GLM_TIER="$1"; GLM_TIER_EXPLICIT="1"; shift ;;
+      GLM_TIER="2.51"; GLM_TIER_EXPLICIT="1"; shift ;;
+    3.05|3.10)
+      MODEL_FAMILY="glm53"; MODEL_EXPLICIT="1"
+      GLM_TIER="3.05"; GLM_TIER_EXPLICIT="1"; shift ;;
+    4.05|4.10)
+      MODEL_FAMILY="glm53"; MODEL_EXPLICIT="1"
+      GLM_TIER="4.05"; GLM_TIER_EXPLICIT="1"; shift ;;
+    --variant)
+      [ $# -ge 2 ] || { echo "Missing value for --variant" >&2; exit 1; }
+      _var="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+      case "$_var" in
+        stock|sc|self-calibrated|turboderp)
+          GLM_VARIANT="stock"; GLM_VARIANT_EXPLICIT="1"
+          ;;
+        uncensored|abliterated|mikeroz)
+          GLM_VARIANT="uncensored"; GLM_VARIANT_EXPLICIT="1"
+          ;;
+        *)
+          echo "Unknown --variant '$2' (expected: stock [sc|self-calibrated|turboderp] or uncensored [abliterated|mikeroz])" >&2
+          exit 1
+          ;;
+      esac
+      shift 2
+      ;;
     --quant|-q)
       [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
       if _q="$(normalize_qwen_quant "$2")"; then
@@ -367,11 +393,11 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { echo "Missing value for --profile" >&2; exit 1; }
       _prof="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
       case "$_prof" in
-        speed|concur|single|prefill-fast)
+        agents|speed|concur|single|prefill-fast)
           MODEL_PROFILE="$_prof"; PROFILE_EXPLICIT="1"
           ;;
         *)
-          echo "Unknown --profile '$2' (expected: speed, concur, single, or prefill-fast)" >&2
+          echo "Unknown --profile '$2' (expected: agents, speed, concur, single, or prefill-fast)" >&2
           exit 1
           ;;
       esac
@@ -618,7 +644,7 @@ elif section == "model":
         if gl in gmap:
             emit("gpu", gmap[gl])
     prof = m.get("profile")
-    if isinstance(prof, str) and prof in ("speed", "concur", "single", "prefill-fast"):
+    if isinstance(prof, str) and prof in ("agents", "speed", "concur", "single", "prefill-fast"):
         emit("profile", prof)
     eng = m.get("engine")
     if isinstance(eng, str) and eng in ("v3", "stock", "prebuilt", "source"):
@@ -656,9 +682,24 @@ elif section == "model":
                 if b is not None:
                     emit(bk, b)
     elif family == "glm53":
-        tier = m.get("tier")
-        if str(tier) in ("2.51", "3.05", "4.05"):
-            emit("tier", str(tier))
+        tier = str(m.get("tier") or "")
+        tier_map = {"2.51": "2.51", "2.60": "2.51", "3.05": "3.05", "3.10": "3.05", "4.05": "4.05", "4.10": "4.05"}
+        if tier in tier_map:
+            emit("tier", tier_map[tier])
+        var = m.get("variant")
+        if isinstance(var, str):
+            vl = var.lower()
+            vmap = {
+                "stock": "stock",
+                "sc": "stock",
+                "self-calibrated": "stock",
+                "turboderp": "stock",
+                "uncensored": "uncensored",
+                "abliterated": "uncensored",
+                "mikeroz": "uncensored",
+            }
+            if vl in vmap:
+                emit("variant", vmap[vl])
     elif family == "ds41":
         dr = m.get("drafter")
         if dr in ("xs2", "full", "none"):
@@ -720,9 +761,25 @@ settings_model_summary() {
           "${GPU_PREF:-auto}" "$QWEN_QUANT" "$(settings_fmt_ctx_short "$CTX")" "$_p" "$_v" "$_m" "$QWEN_KV"
         ;;
       glm53)
-        local _p="${MODEL_PROFILE:-single}" _e="${MODEL_ENGINE:-v3}"
-        printf '%s GPU · %s bpw · %s ctx · %s · %s · kv=%s' \
-          "${GPU_PREF:-G4}" "$GLM_TIER" "$(settings_fmt_ctx_short "$CTX")" "$_p" "$_e" "$GLM_KV"
+        local _v="${GLM_VARIANT:-stock}" _p="${MODEL_PROFILE:-agents}" _e="${MODEL_ENGINE:-v3}"
+        local _par="$PARALLEL"
+        if [ -z "$_par" ]; then
+          case "$_p" in
+            agents) _par="4" ;;
+            concur) _par="8" ;;
+            *)      _par="1" ;;
+          esac
+        fi
+        local _t_lbl="$GLM_TIER"
+        if [ "$_v" = "stock" ]; then
+          case "$GLM_TIER" in
+            2.51) _t_lbl="sc_2.60" ;;
+            3.05) _t_lbl="sc_3.10" ;;
+            4.05) _t_lbl="sc_4.10" ;;
+          esac
+        fi
+        printf '%s GPU · %s · %s bpw · %s ctx · %s (%s slots) · %s · kv=%s' \
+          "${GPU_PREF:-G4}" "$_v" "$_t_lbl" "$(settings_fmt_ctx_short "$CTX")" "$_p" "$_par" "$_e" "$GLM_KV"
         ;;
       ds41)
         local _p="${MODEL_PROFILE:-single}"
@@ -848,7 +905,8 @@ init_model_defaults() {
   if [ "$force" = "force" ] || [ "$REASONING_EXPLICIT" = "0" ]; then QWEN_REASONING="auto"; fi
   if [ "$force" = "force" ] || [ "$VISION_EXPLICIT" = "0" ]; then QWEN_VISION="1"; fi
   if [ "$force" = "force" ] || [ "$MTP_EXPLICIT" = "0" ]; then QWEN_MTP="1"; fi
-  if [ "$force" = "force" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then GLM_TIER="2.51"; fi
+  if [ "$force" = "force" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then GLM_TIER="3.05"; fi
+  if [ "$force" = "force" ] || [ "$GLM_VARIANT_EXPLICIT" = "0" ]; then GLM_VARIANT="stock"; fi
   if [ "$force" = "force" ] || [ "$DRAFTER_EXPLICIT" = "0" ]; then DS4_DRAFTER="xs2"; fi
 
   if [ "$force" = "force" ] || [ "$CTX_EXPLICIT" = "0" ]; then
@@ -932,6 +990,9 @@ apply_model_preset() {
       tier)
         if [ "$force" = "force" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then GLM_TIER="$_v"; fi
         ;;
+      variant)
+        if [ "$force" = "force" ] || [ "$GLM_VARIANT_EXPLICIT" = "0" ]; then GLM_VARIANT="$_v"; fi
+        ;;
       drafter)
         if [ "$force" = "force" ] || [ "$DRAFTER_EXPLICIT" = "0" ]; then DS4_DRAFTER="$_v"; fi
         ;;
@@ -1012,7 +1073,7 @@ save_model_preset() {
     "$CTX" "$GPU_PREF" "$MODEL_PROFILE" "$MODEL_ENGINE" "$PARALLEL" \
     "$QWEN_NVFP4_SPEC" "$QWEN_NVFP4_KV" "$QWEN_NVFP4_MOE" "$QWEN_NVFP4_HICACHE_GB" \
     "$QWEN_QUANT" "$QWEN_REASONING" "$QWEN_VISION" "$QWEN_MTP" "$QWEN_KV" \
-    "$GLM_TIER" "$GLM_KV" "$DS4_DRAFTER" <<'PY'
+    "$GLM_TIER" "$GLM_KV" "$GLM_VARIANT" "$DS4_DRAFTER" <<'PY'
 import json, os, sys, tempfile
 
 (
@@ -1020,8 +1081,8 @@ import json, os, sys, tempfile
     ctx, gpu, profile, engine, parallel,
     nv_spec, nv_kv, nv_moe, nv_hc,
     q_quant, q_reas, q_vis, q_mtp, q_kv,
-    glm_tier, glm_kv, ds4_draft,
-) = sys.argv[1:20]
+    glm_tier, glm_kv, glm_variant, ds4_draft,
+) = sys.argv[1:21]
 
 data = {}
 if os.path.exists(path):
@@ -1065,9 +1126,10 @@ elif family == "qwen4":
         entry["parallel"] = int(parallel)
 elif family == "glm53":
     entry = {
-        "tier": glm_tier or "2.51",
+        "variant": glm_variant or "stock",
+        "tier": glm_tier or "3.05",
         "ctx": int(ctx),
-        "profile": profile or "single",
+        "profile": profile or "agents",
         "engine": engine or "v3",
         "kv": glm_kv or "auto",
         "gpu": gpu or "G4",
@@ -1599,22 +1661,54 @@ prompt_model_options() {
     fi
 
   elif [ "$family" = "glm53" ]; then
+    if [ "$ask_all" = "1" ] || [ "$GLM_VARIANT_EXPLICIT" = "0" ]; then
+      printf '\n  %sGLM-5.3-Flash Weight Variant%s\n' "$C_BOLD" "$C_RESET"
+      printf '    %s1)%s stock       %sturboderp Self-Calibrated EXL3 (recommended · higher quality)%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      printf '    %s2)%s uncensored  %sMikeRoz Abliterated h6 EXL3%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+
+      local vchoice=""
+      while true; do
+        prompt_read "  ${C_BOLD}Variant [1=stock, 2=uncensored, default ${GLM_VARIANT}]:${C_RESET} " vchoice
+        if [ -z "$vchoice" ]; then
+          break
+        fi
+        case "$(printf '%s' "$vchoice" | tr '[:upper:]' '[:lower:]')" in
+          1|stock|sc|self-calibrated|turboderp) GLM_VARIANT="stock"; break ;;
+          2|uncensored|abliterated|mikeroz)     GLM_VARIANT="uncensored"; break ;;
+          *) printf '  %sInvalid choice.%s Enter 1 or 2.\n' "$C_YELLOW" "$C_RESET" ;;
+        esac
+      done
+    fi
+
     if [ "$ask_all" = "1" ] || [ "$GLM_TIER_EXPLICIT" = "0" ]; then
-      printf '\n  %sGLM-5.3-Flash Uncensored Quantization Tier%s\n' "$C_BOLD" "$C_RESET"
-      printf '    %s1)%s 2.51 bpw  %s98.1 GiB · ~102 tok/s · Speed pick%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-      printf '    %s2)%s 3.05 bpw %s117.5 GiB · ~89–95 tok/s · Balanced%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
-      printf '    %s3)%s 4.05 bpw %s153.8 GiB · ~72 tok/s · Q4-class quality%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      local _tdef_lbl="$GLM_TIER bpw"
+      if [ "$GLM_VARIANT" = "stock" ]; then
+        printf '\n  %sGLM-5.3-Flash Self-Calibrated Quantization Tier%s\n' "$C_BOLD" "$C_RESET"
+        printf '    %s1)%s sc_2.60 bpw  %s101.5 GiB · Speed pick%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+        printf '    %s2)%s sc_3.10 bpw  %s119.2 GiB · Balanced (recommended)%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+        printf '    %s3)%s sc_4.10 bpw  %s156.3 GiB · Q4-class quality%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+        case "$GLM_TIER" in
+          2.51) _tdef_lbl="sc_2.60 bpw" ;;
+          3.05) _tdef_lbl="sc_3.10 bpw" ;;
+          4.05) _tdef_lbl="sc_4.10 bpw" ;;
+        esac
+      else
+        printf '\n  %sGLM-5.3-Flash Uncensored Quantization Tier%s\n' "$C_BOLD" "$C_RESET"
+        printf '    %s1)%s 2.51 bpw  %s98.1 GiB · Speed pick%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+        printf '    %s2)%s 3.05 bpw %s117.5 GiB · Balanced (recommended)%s\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+        printf '    %s3)%s 4.05 bpw %s153.8 GiB · Q4-class quality%s\n\n' "$C_CYAN" "$C_RESET" "$C_DIM" "$C_RESET"
+      fi
 
       local tchoice=""
       while true; do
-        prompt_read "  ${C_BOLD}Tier [1-3, default ${GLM_TIER} bpw]:${C_RESET} " tchoice
+        prompt_read "  ${C_BOLD}Tier [1-3, default ${_tdef_lbl}]:${C_RESET} " tchoice
         if [ -z "$tchoice" ]; then
           break
         fi
-        case "$tchoice" in
-          1|2.51) GLM_TIER="2.51"; break ;;
-          2|3.05) GLM_TIER="3.05"; break ;;
-          3|4.05) GLM_TIER="4.05"; break ;;
+        case "$(printf '%s' "$tchoice" | tr '[:upper:]' '[:lower:]')" in
+          1|2.51|2.60|sc_2.60|sc_2.60bpw) GLM_TIER="2.51"; break ;;
+          2|3.05|3.10|sc_3.10|sc_3.10bpw) GLM_TIER="3.05"; break ;;
+          3|4.05|4.10|sc_4.10|sc_4.10bpw) GLM_TIER="4.05"; break ;;
           *) printf '  %sInvalid choice.%s Enter 1, 2, or 3.\n' "$C_YELLOW" "$C_RESET" ;;
         esac
       done
@@ -1632,17 +1726,23 @@ prompt_model_options() {
     fi
 
     if [ "$ask_all" = "1" ] || [ "$PROFILE_EXPLICIT" = "0" ]; then
-      local pdef="${MODEL_PROFILE:-single}"
+      local pprev="${MODEL_PROFILE:-}"
+      local pdef="${MODEL_PROFILE:-agents}"
       local pchoice=""
-      prompt_read "  ${C_BOLD}Profile [1=single, 2=concur (8 agents), 3=prefill-fast, default ${pdef}]:${C_RESET} " pchoice
+      prompt_read "  ${C_BOLD}Profile [1=agents (4 slots), 2=single (1 slot), 3=concur (8 slots), 4=prefill-fast, default ${pdef}]:${C_RESET} " pchoice
       if [ -n "$pchoice" ]; then
-        case "$pchoice" in
-          2|concur)       MODEL_PROFILE="concur" ;;
-          3|prefill-fast) MODEL_PROFILE="prefill-fast" ;;
-          *)              MODEL_PROFILE="single" ;;
+        case "$(printf '%s' "$pchoice" | tr '[:upper:]' '[:lower:]')" in
+          1|agents)       MODEL_PROFILE="agents" ;;
+          2|single|speed) MODEL_PROFILE="single" ;;
+          3|concur)       MODEL_PROFILE="concur" ;;
+          4|prefill-fast) MODEL_PROFILE="prefill-fast" ;;
+          *)              MODEL_PROFILE="$pdef" ;;
         esac
       else
         MODEL_PROFILE="$pdef"
+      fi
+      if [ "$ask_all" != "1" ] && [ "$PARALLEL_EXPLICIT" = "0" ] && [ -n "$pprev" ] && [ "$MODEL_PROFILE" != "$pprev" ]; then
+        PARALLEL=""
       fi
     fi
 
@@ -1657,6 +1757,21 @@ prompt_model_options() {
         esac
       else
         MODEL_ENGINE="$edef"
+      fi
+
+      local _pauto="4"
+      case "${MODEL_PROFILE:-agents}" in
+        concur) _pauto="8" ;;
+        single|prefill-fast) _pauto="1" ;;
+      esac
+      local _par_lbl="${PARALLEL:-auto (${_pauto})}"
+      local parchoice=""
+      prompt_read "  ${C_BOLD}Parallel slots [1-8 or auto, default ${_par_lbl}]:${C_RESET} " parchoice
+      if [ -n "$parchoice" ]; then
+        case "$(printf '%s' "$parchoice" | tr '[:upper:]' '[:lower:]')" in
+          auto|0) PARALLEL="" ;;
+          [1-8])  PARALLEL="$parchoice" ;;
+        esac
       fi
 
       local kchoice=""
@@ -2136,9 +2251,9 @@ run_interactive_selector() {
       "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$_b2"
     printf '     %sUse for images, H100/A100 fallback, or browser Web UI · ~20s prebuilt llama.cpp%s\n' \
       "$C_DIM" "$C_RESET"
-    printf '  %s3)%s %sGLM-5.3-Flash Uncensored%s        %s321B-A18B · G4 / H100%s%s\n' \
+    printf '  %s3)%s %sGLM-5.3-Flash (SC / Uncensored)%s %s321B-A18B · G4 / H100%s%s\n' \
       "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$_b3"
-    printf '     %sFrontier 321B reasoning & coding · EXL3 + Maya v3 Multi-DFlash2 (99-188 tok/s)%s\n' \
+    printf '     %sFrontier 321B reasoning & coding · EXL3 + Maya v3 Multi-DFlash2 (default: 4 agents)%s\n' \
       "$C_DIM" "$C_RESET"
     printf '  %s4)%s %sDeepSeek-V4.1-Flash Abliterated%s %s748B · G4 · requires HF_TOKEN%s%s\n' \
       "$C_CYAN$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET" "$C_DIM" "$C_RESET" "$_b4"
@@ -2295,10 +2410,12 @@ elif [ "$MODEL_FAMILY" = "qwen4" ]; then
     BENCH_CONCUR="$PARALLEL"
   fi
 elif [ "$MODEL_FAMILY" = "glm53" ]; then
-  if [ -z "$MODEL_PROFILE" ] || [ "$MODEL_PROFILE" = "speed" ]; then
+  if [ -z "$MODEL_PROFILE" ]; then
+    MODEL_PROFILE="agents"
+  elif [ "$MODEL_PROFILE" = "speed" ]; then
     MODEL_PROFILE="single"
-  elif [ "$MODEL_PROFILE" != "single" ] && [ "$MODEL_PROFILE" != "concur" ] && [ "$MODEL_PROFILE" != "prefill-fast" ]; then
-    echo "Invalid --profile '${MODEL_PROFILE}' for glm53 (expected: single, concur, or prefill-fast)" >&2
+  elif [ "$MODEL_PROFILE" != "agents" ] && [ "$MODEL_PROFILE" != "single" ] && [ "$MODEL_PROFILE" != "concur" ] && [ "$MODEL_PROFILE" != "prefill-fast" ]; then
+    echo "Invalid --profile '${MODEL_PROFILE}' for glm53 (expected: agents, single, concur, or prefill-fast)" >&2
     exit 1
   fi
   if [ -z "$MODEL_ENGINE" ]; then
@@ -2312,11 +2429,11 @@ elif [ "$MODEL_FAMILY" = "glm53" ]; then
     exit 1
   fi
   if [ -z "$PARALLEL" ]; then
-    if [ "$MODEL_PROFILE" = "concur" ]; then
-      PARALLEL="8"
-    else
-      PARALLEL="1"
-    fi
+    case "$MODEL_PROFILE" in
+      agents) PARALLEL="4" ;;
+      concur) PARALLEL="8" ;;
+      *)      PARALLEL="1" ;;
+    esac
   fi
   if [ -n "$KV_ARG" ]; then
     case "$KV_ARG" in
@@ -2325,7 +2442,11 @@ elif [ "$MODEL_FAMILY" = "glm53" ]; then
     esac
   fi
   if [ "$BENCH_ON" = "1" ] && [ "$BENCH_CONCUR" = "0" ] && [ "$PARALLEL" -gt 1 ]; then
-    BENCH_CONCUR="4"
+    if [ "$PARALLEL" -lt 4 ]; then
+      BENCH_CONCUR="$PARALLEL"
+    else
+      BENCH_CONCUR="4"
+    fi
   fi
 else
   if [ -z "$MODEL_PROFILE" ] || [ "$MODEL_PROFILE" = "speed" ]; then
@@ -2368,6 +2489,7 @@ if [ -z "$RESOLVED_HF_TOKEN" ] && [ -f "$HOME/.cache/huggingface/token" ]; then
   fi
 fi
 
+HF_REV=""
 if [ "$MODEL_FAMILY" = "qwen4" ]; then
   HF_REPO="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF"
   MODEL_DIR="qwen4-35b-a3b-uncensored"
@@ -2446,26 +2568,57 @@ elif [ "$MODEL_FAMILY" = "qwen4-nvfp4" ]; then
   ENGINE_DESC="SGLang qwen4 day-0 cu130 (Blackwell sm_120, 1-32 agents)"
 elif [ "$MODEL_FAMILY" = "glm53" ]; then
   TIER="$GLM_TIER"
-  case "$TIER" in
-    2.51)
-      HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-2.51bpw-h6-exl3"
-      MODEL_DIR="MikeRoz-2.51bpw-uncensored"
-      SPEC_MIN_P="0.95"
-      ;;
-    3.05)
-      HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-3.05bpw-h6-exl3"
-      MODEL_DIR="MikeRoz-3.05bpw-uncensored"
-      SPEC_MIN_P="0.90"
-      ;;
-    4.05)
-      HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-4.05bpw-h6-exl3"
-      MODEL_DIR="MikeRoz-4.05bpw-uncensored"
-      SPEC_MIN_P="0.95"
-      ;;
-  esac
-  MODEL_NAME="glm-5.3-flash-uncensored-${TIER}bpw"
-  MODEL_TITLE="GLM-5.3-Flash Uncensored"
-  MODEL_TIER_DESC="${TIER} bpw EXL3 + DFlash2 (engine=${MODEL_ENGINE}, profile=${MODEL_PROFILE}, parallel=${PARALLEL}, kv=${GLM_KV})"
+  GLM_TIER_LABEL=""
+  if [ "$GLM_VARIANT" = "stock" ]; then
+    HF_REPO="turboderp/GLM-5.3-Flash-exl3"
+    SPEC_MIN_P="0.90"
+    MODEL_TITLE="GLM-5.3-Flash Self-Calibrated"
+    case "$TIER" in
+      2.51)
+        HF_REV="sc_2.60bpw"
+        MODEL_DIR="turboderp-sc-2.60bpw"
+        MODEL_NAME="glm-5.3-flash-sc-2.60bpw"
+        GLM_TIER_LABEL="sc_2.60 bpw (101.5 GiB)"
+        ;;
+      3.05)
+        HF_REV="sc_3.10bpw"
+        MODEL_DIR="turboderp-sc-3.10bpw"
+        MODEL_NAME="glm-5.3-flash-sc-3.10bpw"
+        GLM_TIER_LABEL="sc_3.10 bpw (119.2 GiB)"
+        ;;
+      4.05)
+        HF_REV="sc_4.10bpw"
+        MODEL_DIR="turboderp-sc-4.10bpw"
+        MODEL_NAME="glm-5.3-flash-sc-4.10bpw"
+        GLM_TIER_LABEL="sc_4.10 bpw (156.3 GiB)"
+        ;;
+    esac
+  else
+    HF_REV=""
+    SPEC_MIN_P="0.95"
+    MODEL_TITLE="GLM-5.3-Flash Uncensored"
+    case "$TIER" in
+      2.51)
+        HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-2.51bpw-h6-exl3"
+        MODEL_DIR="MikeRoz-2.51bpw-uncensored"
+        MODEL_NAME="glm-5.3-flash-uncensored-2.51bpw"
+        GLM_TIER_LABEL="2.51 bpw (98.1 GiB)"
+        ;;
+      3.05)
+        HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-3.05bpw-h6-exl3"
+        MODEL_DIR="MikeRoz-3.05bpw-uncensored"
+        MODEL_NAME="glm-5.3-flash-uncensored-3.05bpw"
+        GLM_TIER_LABEL="3.05 bpw (117.5 GiB)"
+        ;;
+      4.05)
+        HF_REPO="MikeRoz/GLM-5.3-Flash-Uncensored-4.05bpw-h6-exl3"
+        MODEL_DIR="MikeRoz-4.05bpw-uncensored"
+        MODEL_NAME="glm-5.3-flash-uncensored-4.05bpw"
+        GLM_TIER_LABEL="4.05 bpw (153.8 GiB)"
+        ;;
+    esac
+  fi
+  MODEL_TIER_DESC="${GLM_TIER_LABEL} EXL3 + DFlash2 Q6_K (variant=${GLM_VARIANT}, engine=${MODEL_ENGINE}, profile=${MODEL_PROFILE}, parallel=${PARALLEL}, kv=${GLM_KV})"
   if [ "$MODEL_ENGINE" = "v3" ]; then
     ENGINE_DESC="Project Maya Maxrio9 v3 (glm53-dflash-opt-v3, auto CUDA arch)"
   else
@@ -2491,7 +2644,11 @@ printf '  %s%-12s%s %s%s%s\n' "$C_DIM" "Session" "$C_RESET" "$C_BOLD" "$SESSION"
 printf '  %s%-12s%s %s\n' "$C_DIM" "GPU Target" "$C_RESET" "$(gpu_display_label "$GPU_PREF")"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Engine" "$C_RESET" "$ENGINE_DESC"
 printf '  %s%-12s%s %s%s%s\n' "$C_DIM" "Model" "$C_RESET" "$C_CYAN" "$MODEL_NAME" "$C_RESET"
-printf '  %s%-12s%s %s\n' "$C_DIM" "HF Repo" "$C_RESET" "$HF_REPO"
+if [ -n "$HF_REV" ]; then
+  printf '  %s%-12s%s %s %s@ %s%s\n' "$C_DIM" "HF Repo" "$C_RESET" "$HF_REPO" "$C_DIM" "$HF_REV" "$C_RESET"
+else
+  printf '  %s%-12s%s %s\n' "$C_DIM" "HF Repo" "$C_RESET" "$HF_REPO"
+fi
 printf '  %s%-12s%s %s\n' "$C_DIM" "Profile" "$C_RESET" "$MODEL_TIER_DESC"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Context" "$C_RESET" "$CTX"
 printf '  %s%-12s%s %s\n' "$C_DIM" "Local Port" "$C_RESET" "$LOCAL_PORT"
@@ -3038,7 +3195,7 @@ stop_all_engines
 if mountpoint -q /mnt/ds4-ram 2>/dev/null; then
   umount /mnt/ds4-ram 2>/dev/null || rm -rf /mnt/ds4-ram/* 2>/dev/null || true
 fi
-rm -rf /dev/shm/ds4-ram /content/models/ds41-* /content/models/MikeRoz-* /content/models/dflash2 /content/models/qwen4-nvfp4-* 2>/dev/null || true
+rm -rf /dev/shm/ds4-ram /dev/shm/maya-slots /content/models/ds41-* /content/models/MikeRoz-* /content/models/turboderp-* /content/models/dflash2 /content/models/qwen4-nvfp4-* 2>/dev/null || true
 
 step_header 1 "Checking uv, hf_xet & dependencies (${GPU_NAME}, sm_${CUDA_ARCH}, $((VRAM_MIB / 1024)) GiB VRAM)"
 install_deps() {
@@ -3642,7 +3799,7 @@ stop_all_engines
 if mountpoint -q /mnt/ds4-ram 2>/dev/null; then
   umount /mnt/ds4-ram 2>/dev/null || rm -rf /mnt/ds4-ram/* 2>/dev/null || true
 fi
-rm -rf /dev/shm/ds4-ram /content/models/ds41-* /content/models/MikeRoz-* /content/models/dflash2 /content/models/qwen4-35b-a3b-uncensored 2>/dev/null || true
+rm -rf /dev/shm/ds4-ram /dev/shm/maya-slots /content/models/ds41-* /content/models/MikeRoz-* /content/models/turboderp-* /content/models/dflash2 /content/models/qwen4-35b-a3b-uncensored 2>/dev/null || true
 
 step_header 1 "Checking build tools, git, ninja, uv, Python 3.12 venv & hf_xet (${GPU_NAME}, sm_${CUDA_ARCH}, $((VRAM_MIB / 1024)) GiB VRAM)"
 check_python_h() {
@@ -4086,15 +4243,18 @@ elif [ "$MODEL_FAMILY" = "glm53" ]; then
   cat >> "$REMOTE_SCRIPT_FILE" <<'REMOTE_EOF'
 set -euo pipefail
 HF_REPO="$1"
-MODEL_DIR="$2"
-CTX="$3"
-SPEC_MIN_P="$4"
-TIER="$5"
-ENGINE_MODE="${6:-v3}"
-MODEL_PROFILE="${7:-single}"
-PARALLEL="${8:-1}"
-GLM_KV="${9:-auto}"
-IS_TTY="${10:-0}"
+HF_REV="${2:-}"
+MODEL_DIR="$3"
+MODEL_NAME="$4"
+GLM_VARIANT="${5:-stock}"
+CTX="$6"
+SPEC_MIN_P="$7"
+TIER="$8"
+ENGINE_MODE="${9:-v3}"
+MODEL_PROFILE="${10:-agents}"
+PARALLEL="${11:-4}"
+GLM_KV="${12:-auto}"
+IS_TTY="${13:-0}"
 [ -n "${NO_COLOR:-}" ] && IS_TTY=0
 
 if [ "$IS_TTY" -eq 1 ]; then
@@ -4264,9 +4424,39 @@ RAM_GIB="$(awk '/MemTotal:/ { printf "%d", $2 / 1048576 }' /proc/meminfo 2>/dev/
 NPROC="$(nproc 2>/dev/null || echo 16)"
 BUILD_JOBS="$NPROC"
 [ "$BUILD_JOBS" -gt 24 ] && BUILD_JOBS=24
-CPU_LANE="$((NPROC / 2))"
-[ "$CPU_LANE" -gt 18 ] && CPU_LANE=18
-[ "$CPU_LANE" -lt 4 ] && CPU_LANE=4
+
+# Physical-core-aware CPU_LANE (avoid SMT oversubscription; leave 2 cores for GPU/I/O)
+PHYS_CORES=""
+if ls /sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list >/dev/null 2>&1; then
+  PHYS_CORES="$(sort -u /sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list 2>/dev/null | sed '/^[[:space:]]*$/d' | wc -l | tr -dc '0-9' || true)"
+fi
+if ! [[ "$PHYS_CORES" =~ ^[0-9]+$ ]] || [ "$PHYS_CORES" -lt 1 ]; then
+  if command -v lscpu >/dev/null 2>&1; then
+    _cps="$(lscpu 2>/dev/null | awk -F: '/^Core\(s\) per socket:/ { gsub(/[^0-9]/, "", $2); print $2; exit }' || true)"
+    _sock="$(lscpu 2>/dev/null | awk -F: '/^Socket\(s\):/ { gsub(/[^0-9]/, "", $2); print $2; exit }' || true)"
+    if [[ "$_cps" =~ ^[0-9]+$ ]] && [[ "$_sock" =~ ^[0-9]+$ ]] && [ "$_cps" -ge 1 ] && [ "$_sock" -ge 1 ]; then
+      PHYS_CORES="$((_cps * _sock))"
+    fi
+  fi
+fi
+if ! [[ "$PHYS_CORES" =~ ^[0-9]+$ ]] || [ "$PHYS_CORES" -lt 1 ] || [ "$PHYS_CORES" -gt "$NPROC" ]; then
+  PHYS_CORES="$NPROC"
+fi
+
+if [ "$PHYS_CORES" -lt "$NPROC" ]; then
+  CPU_LANE="$((PHYS_CORES - 2))"
+  [ "$CPU_LANE" -gt 20 ] && CPU_LANE=20
+  [ "$CPU_LANE" -lt 4 ] && CPU_LANE=4
+else
+  CPU_LANE="$((NPROC - 2))"
+  [ "$CPU_LANE" -gt 18 ] && CPU_LANE=18
+  [ "$CPU_LANE" -lt 4 ] && CPU_LANE=4
+fi
+
+HAS_AMX_BF16=0
+if grep -qw amx_bf16 /proc/cpuinfo 2>/dev/null; then
+  HAS_AMX_BF16=1
+fi
 
 # Gracefully stop any previous servers & free tmpfs RAM + /content disk when switching models
 stop_all_engines
@@ -4275,7 +4465,7 @@ if mountpoint -q /mnt/ds4-ram 2>/dev/null; then
 fi
 rm -rf /dev/shm/ds4-ram /content/models/ds41-* /content/models/qwen4-* /content/models/qwen4-nvfp4-* 2>/dev/null || true
 
-step_header 1 "Checking build tools, uv & Python dependencies (${GPU_NAME}, sm_${CUDA_ARCH}, ${RAM_GIB} GiB RAM)"
+step_header 1 "Checking build tools, uv & Python dependencies (${GPU_NAME}, sm_${CUDA_ARCH}, ${RAM_GIB} GiB RAM, ${PHYS_CORES}c/${NPROC}t, AMX=${HAS_AMX_BF16})"
 install_deps() {
   if ! command -v ninja >/dev/null 2>&1 || ! command -v cmake >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
     apt-get -qq update
@@ -4318,7 +4508,7 @@ fi
 mkdir -p /content/models/dflash2 "/content/models/${MODEL_DIR}"
 need_dflash=0
 need_model=0
-[ ! -f /content/models/dflash2/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf ] && need_dflash=1
+[ ! -f /content/models/dflash2/GLM-5.3-Flash-DFlash2-Q6_K.gguf ] && need_dflash=1
 [ ! -f "/content/models/${MODEL_DIR}/pack/.packed_ok" ] && need_model=1
 
 build_maya_job() {
@@ -4352,24 +4542,35 @@ build_maya_job() {
 
 download_glm53_job() {
   if [ "$need_dflash" -eq 1 ]; then
-    local tmp="/content/models/dflash2/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf.tmp"
+    local tmp="/content/models/dflash2/GLM-5.3-Flash-DFlash2-Q6_K.gguf.tmp"
     rm -f "$tmp"
     curl -fSL -o "$tmp" \
-      "https://huggingface.co/Anbeeld/GLM-5.3-Flash-DFlash2-GGUF/resolve/f3569acb7f9cee95e66d24442d75536eb00ab842/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf"
-    mv -f "$tmp" /content/models/dflash2/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf
+      "https://huggingface.co/Anbeeld/GLM-5.3-Flash-DFlash2-GGUF/resolve/f3569acb7f9cee95e66d24442d75536eb00ab842/GLM-5.3-Flash-DFlash2-Q6_K.gguf"
+    mv -f "$tmp" /content/models/dflash2/GLM-5.3-Flash-DFlash2-Q6_K.gguf
+    rm -f /content/models/dflash2/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf 2>/dev/null || true
   fi
   if [ "$need_model" -eq 1 ]; then
-    for d in /content/models/MikeRoz-*; do
-      [ -d "$d" ] && [ "$(basename "$d")" != "$MODEL_DIR" ] && rm -rf "$d"
+    for d in /content/models/MikeRoz-* /content/models/turboderp-*; do
+      if [ -d "$d" ] && [ "$(basename "$d")" != "$MODEL_DIR" ]; then
+        rm -rf "$d"
+        rm -rf /dev/shm/maya-slots 2>/dev/null || true
+      fi
     done
-    env HF_XET_HIGH_PERFORMANCE=1 python3 - "$HF_REPO" "/content/models/${MODEL_DIR}" <<'PY'
+    env HF_XET_HIGH_PERFORMANCE=1 python3 - "$HF_REPO" "$HF_REV" "/content/models/${MODEL_DIR}" <<'PY'
 import os, sys
 
-repo, dst = sys.argv[1], sys.argv[2]
+repo, rev, dst = sys.argv[1], sys.argv[2], sys.argv[3]
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 from huggingface_hub import snapshot_download
 
-kwargs = {"repo_id": repo, "local_dir": dst, "max_workers": 8}
+kwargs = {
+    "repo_id": repo,
+    "local_dir": dst,
+    "ignore_patterns": ["*.kate-swp"],
+    "max_workers": 8,
+}
+if rev:
+    kwargs["revision"] = rev
 if os.environ.get("HF_TOKEN"):
     kwargs["token"] = os.environ["HF_TOKEN"]
 snapshot_download(**kwargs)
@@ -4377,13 +4578,13 @@ PY
   fi
 }
 
-step_header 2 "Building Maya (${ENGINE_MODE}, sm_${CUDA_ARCH}) + Step 3 Downloading DFlash2 & ${HF_REPO} in parallel"
+step_header 2 "Building Maya (${ENGINE_MODE}, sm_${CUDA_ARCH}) + Step 3 Downloading DFlash2 Q6_K & ${HF_REPO}${HF_REV:+@${HF_REV}} in parallel"
 if [ "$need_maya" -eq 0 ] && [ "$need_dflash" -eq 0 ] && [ "$need_model" -eq 0 ]; then
   step_ok "Both Maya (${ENGINE_MODE}) and weights cached"
 else
   run_parallel_2 \
     "Maya ${ENGINE_MODE} build (sm_${CUDA_ARCH})" /content/maya-build.log build_maya_job \
-    "DFlash2 + EXL3 (${TIER}bpw) download" /content/maya-dl.log download_glm53_job
+    "DFlash2 Q6_K + EXL3 (${MODEL_NAME}) download" /content/maya-dl.log download_glm53_job
   step_ok "Maya (${ENGINE_MODE}) + weights ready in $(fmt_duration "$LAST_DURATION")"
 fi
 
@@ -4402,29 +4603,40 @@ else
   step_ok "Packed in $(fmt_duration "$LAST_DURATION")"
 fi
 
-step_header 5 "Writing Maya server config (engine=${ENGINE_MODE}, profile=${MODEL_PROFILE}, parallel=${PARALLEL})"
-KV_SUMMARY="$(python3 - "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$ENGINE_MODE" "$MODEL_PROFILE" "$PARALLEL" "$GLM_KV" "$VRAM_MIB" "$RAM_GIB" "$CPU_LANE" <<'PY'
-import json, sys
+step_header 5 "Writing Maya server config (variant=${GLM_VARIANT}, engine=${ENGINE_MODE}, profile=${MODEL_PROFILE}, parallel=${PARALLEL})"
+KV_SUMMARY="$(python3 - \
+  "$MODEL_DIR" "$MODEL_NAME" "$GLM_VARIANT" "$CTX" "$SPEC_MIN_P" "$TIER" \
+  "$ENGINE_MODE" "$MODEL_PROFILE" "$PARALLEL" "$GLM_KV" \
+  "$VRAM_MIB" "$RAM_GIB" "$CUDA_ARCH" "$CPU_LANE" "$HAS_AMX_BF16" <<'PY'
+import json, os, sys
 
 (
-    model_dir, ctx_s, spec_p, tier, engine_mode, profile,
-    parallel_s, glm_kv, vram_mib_s, ram_gib_s, cpu_lane_s
-) = sys.argv[1:12]
+    model_dir, model_name, variant, ctx_s, spec_p, tier,
+    engine_mode, profile, parallel_s, glm_kv,
+    vram_mib_s, ram_gib_s, cuda_arch_s, cpu_lane_s, has_amx_s,
+) = sys.argv[1:16]
 ctx = int(ctx_s)
 parallel = int(parallel_s)
 vram_gib = int(vram_mib_s) / 1024.0
 ram_gib = int(ram_gib_s)
+cuda_arch = int(cuda_arch_s) if cuda_arch_s.isdigit() else 120
 cpu_lane = int(cpu_lane_s)
+has_amx_bf16 = int(has_amx_s)
 
 pack = f"/content/models/{model_dir}/pack"
-tier_gb = {"2.51": 98.1, "3.05": 117.5, "4.05": 153.8}.get(tier, 120.0)
+tier_gb_map = (
+    {"2.51": 101.5, "3.05": 119.2, "4.05": 156.3}
+    if variant == "stock"
+    else {"2.51": 98.1, "3.05": 117.5, "4.05": 153.8}
+)
+tier_gb = tier_gb_map.get(tier, 120.0)
 ram_resident = (ram_gib >= max(32.0, (tier_gb - vram_gib) + 20.0))
 
 args = [
     "--glm-pack", pack,
     "--max-context", str(ctx),
     "--vram-reserve-mib", "200",
-    "--dflash", "/content/models/dflash2/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf",
+    "--dflash", "/content/models/dflash2/GLM-5.3-Flash-DFlash2-Q6_K.gguf",
     "--spec-min-p", spec_p,
 ]
 if ram_resident:
@@ -4441,75 +4653,151 @@ elif glm_kv == "int8" and not need_streaming:
     args += ["--kv", "int8", "--kv-streaming", "off"]
     kv_desc = "int8 (VRAM-resident, streaming=off)"
 elif need_streaming:
-    args += ["--kv", "int8", "--kv-streaming", "on", "--kv-resident", "32768"]
-    kv_desc = "int8 (kv-streaming=on, kv-resident=32768)"
+    kv_res = "65536" if parallel <= 4 else "32768"
+    args += ["--kv", "int8", "--kv-streaming", "on", "--kv-resident", kv_res]
+    kv_desc = f"int8 (kv-streaming=on, kv-resident={kv_res})"
 else:
     args += ["--kv", "k8v4", "--kv-streaming", "off"]
     kv_desc = "k8v4 (VRAM-resident)"
 
+# Auto-gated RAM-backed slot cache (/dev/shm/maya-slots) when /dev/shm & free RAM have headroom
+ram_spill_gb = max(0.0, tier_gb - max(0.0, vram_gib - 8.0))
+ram_free_after = ram_gib - ram_spill_gb - 12.0
+shm_avail_gb = 0.0
+try:
+    st = os.statvfs("/dev/shm")
+    shm_avail_gb = (st.f_bavail * st.f_frsize) / (1024.0 ** 3)
+except OSError:
+    shm_avail_gb = 0.0
+
+if shm_avail_gb >= 24.0 and ram_free_after >= 32.0:
+    try:
+        os.makedirs("/dev/shm/maya-slots", exist_ok=True)
+        slot_dir = "/dev/shm/maya-slots"
+        slot_gb = 20
+    except OSError:
+        slot_dir = f"{pack}/slots"
+        slot_gb = 32
+else:
+    slot_dir = f"{pack}/slots"
+    slot_gb = 32
+
 env = {
     "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
     "CUDA_VISIBLE_DEVICES": "0",
-    "MAYA_GLM_PCIE_SHARE": "0.00",
     "MAYA_GLM_CPU_LANE": str(cpu_lane),
     "MAYA_GLM_NGRAM_DRAFT": "1",
     "MAYA_GLM_DSA_GRAPHS": "1",
+    "MAYA_GLM_RESIDENT_SKIP": "1",
+    "MAYA_GLM_USAGE": f"/content/models/{model_dir}/expert_usage.txt",
+    "MAYA_GLM_SLOTS": "16",
+    "MAYA_GLM_SLOT_MIN": "512",
+    "MAYA_GLM_SLOT_GB": str(slot_gb),
+    "MAYA_GLM_SLOT_DIR": slot_dir,
+    "MAYA_GLM_SLOT_KEEP": "1",
+    "MAYA_GLM_SNAP_GEN": "1",
 }
 if ram_resident:
     env["MAYA_GLM_RAM_RESIDENT"] = "1"
+if tier_gb > (vram_gib - 4.0):
+    env["MAYA_GLM_PROMOTE_MIN"] = "4"
+
+if parallel == 1 and tier_gb <= (vram_gib + 6.0):
+    env["MAYA_GLM_PCIE_SHARE"] = "0.00"
+else:
+    env["MAYA_GLM_WIN_ALLCPU_MAX_T"] = "8"
 
 if engine_mode == "v3":
-    # Maxrio9 glm53-dflash-opt-v3 verified Zen 5 AVX-512 + Blackwell sm_120 flags
+    # Maxrio9 glm53-dflash-opt-v3 verified flags
     # (NEVER set MAYA_GLM_HC_FUSE=1: PR #1491 measured -3.0% decode regression)
     env.update({
-        "MAYA_EXL3_CPU_AMX": "0",
+        "MAYA_EXL3_CPU_AMX": str(has_amx_bf16),
         "MAYA_GLM_DFLASH_GPU_STAGE": "1",
+        "MAYA_GLM_DFLASH_FUSED": "1",
+        "MAYA_GLM_DFLASH_GRAPH": "1",
         "MAYA_EXL3_WIN_TOK": "1",
         "MAYA_GLM_WIN_STAGGER": "0",
         "MAYA_GLM_WIN_KDA_FUSED": "1",
         "MAYA_GLM_WIN_ROUTE_FUSED": "1",
+        "MAYA_GLM_WIN_ROUTE_GLOBAL": "1",
+        "MAYA_GLM_WIN_ROUTE_PARW": "1",
+        "MAYA_GLM_WIN_ROUTE_PARX": "1",
         "MAYA_GLM_WIN_FETCH_OVERLAP": "1",
         "MAYA_GLM_WIN_CPU_MERGE": "1",
+        "MAYA_GLM_WIN_SCRATCH_16": "1",
+        "MAYA_GLM_WIN_EARLY_ROUTE": "1",
+        "MAYA_GLM_CPU_PIN_1S": "1",
+        "MAYA_GLM_X3_OVERSUB": "2",
     })
+    if cuda_arch >= 80:
+        env.update({
+            "MAYA_GLM_PRESTAGE_PROP": "1",
+            "MAYA_GLM_PREFILL_W16_CACHE": "1",
+            "MAYA_GLM_SGEMM_TF32": "1",
+            "MAYA_GLM_PREFILL_BF16_TC": "1",
+            "MAYA_GLM_PREFILL_ATTN": "mma64",
+            "MAYA_GLM_KDA_CHUNK": "2",
+            "MAYA_GLM_KDA_CONV_V4": "1",
+            "MAYA_GLM_PREFILL_STABLE": "0",
+        })
     if parallel > 1:
         env.update({
+            "MAYA_GLM_GROUP_EXPERTS": "1",
+            "MAYA_GLM_ROWS_WIN_ROUTE": "1",
+            "MAYA_GLM_SKIP_EMPTY": "1",
+            "MAYA_GLM_ROWS_BATCH": "1",
+            "MAYA_GLM_ROWS_KDA_WIN_MULTI": "1",
+            "MAYA_GLM_ROWS_ATTN": "1",
+            "MAYA_GLM_ROWS_SMALL": "1",
+            "MAYA_GLM_ROWS_PCIE_PCT": "25",
+            "MAYA_GLM_ROWS_PCIE_CAP": "8",
+            "MAYA_GLM_ROWS_PCIE_PROMO_ONLY": "1",
             "MAYA_GLM_MULTI_DFLASH": "1",
             "MAYA_GLM_MULTI_DFLASH_BATCH": "1",
             "MAYA_GLM_MULTI_DFLASH_WATERFILL": "1",
             "MAYA_GLM_DFLASH_BGRAPH": "1",
+            "MAYA_GLM_MULTI_DFLASH_C1": "1",
+            "MAYA_GLM_MULTI_DFLASH_MAX": "4" if parallel <= 4 else "8",
+            "MAYA_GLM_MULTI_DFLASH_CAP": "32" if parallel <= 4 else "48",
+            "MAYA_GLM_MULTI_HOST_SNAP": "1",
             "MAYA_GLM_PREFIX_CUT": "1",
             "MAYA_GLM_MULTI_CKPTS": "1",
-            "MAYA_GLM_PREFILL_INTERLEAVE": "2048,2",
+            "MAYA_GLM_CKPTS": "8" if parallel <= 4 else "4",
+            "MAYA_GLM_PREFILL_INTERLEAVE": "4096,2" if parallel <= 4 else "2048,2",
         })
-    if profile == "prefill-fast":
-        env.update({
-            "MAYA_GLM_SGEMM_TF32": "1",
-            "MAYA_GLM_KDA_CHUNK": "2",
-            "MAYA_GLM_PREFILL_BF16_TC": "1",
-            "MAYA_GLM_PREFILL_ATTN": "mma64",
-        })
-elif parallel > 1:
+    else:
+        env["MAYA_GLM_CKPT_EVERY"] = "0"
+elif engine_mode == "stock" and parallel > 1:
     env.update({
+        "MAYA_GLM_GROUP_EXPERTS": "1",
+        "MAYA_GLM_SKIP_EMPTY": "1",
+        "MAYA_GLM_ROWS_BATCH": "1",
+        "MAYA_GLM_ROWS_ATTN": "1",
+        "MAYA_GLM_ROWS_SMALL": "1",
+        "MAYA_GLM_MULTI_HOST_SNAP": "1",
         "MAYA_GLM_PREFIX_CUT": "1",
         "MAYA_GLM_MULTI_CKPTS": "1",
-        "MAYA_GLM_PREFILL_INTERLEAVE": "2048,2",
+        "MAYA_GLM_CKPTS": "8" if parallel <= 4 else "4",
+        "MAYA_GLM_PREFILL_INTERLEAVE": "4096,2" if parallel <= 4 else "2048,2",
     })
 
 cfg = {
     "exe": "/content/project-maya/build/maya",
     "pack": pack,
     "tokenizer": f"{pack}/tokenizer",
-    "model": f"glm-5.3-flash-uncensored-{tier}bpw",
-    "model_name": f"glm-5.3-flash-uncensored-{tier}bpw",
+    "model": model_name,
+    "model_name": model_name,
     "host": "127.0.0.1",
     "port": 8090,
     "max_context": ctx,
+    "sampling": {"temperature": 1.0, "top_p": 0.95},
+    "reasoning_effort": "high",
     "args": args,
     "env": env,
 }
 with open("/content/maya-glm53.json", "w") as f:
     json.dump(cfg, f, indent=2)
-print(f"{kv_desc} | ram_resident={int(ram_resident)}")
+print(f"{kv_desc} | ram_resident={int(ram_resident)} | slots={slot_dir}({slot_gb}G) | amx={has_amx_bf16}")
 PY
 )"
 if [ "$GLM_KV" = "k8v4" ] && { [ "$CTX" -gt 131072 ] || [ "$PARALLEL" -ge 4 ]; }; then
@@ -4517,7 +4805,7 @@ if [ "$GLM_KV" = "k8v4" ] && { [ "$CTX" -gt 131072 ] || [ "$PARALLEL" -ge 4 ]; }
 fi
 step_ok "Config ready: ${KV_SUMMARY}, engine=${ENGINE_MODE}, profile=${MODEL_PROFILE}, parallel=${PARALLEL}, CPU_LANE=${CPU_LANE}"
 
-step_header 6 "Loading GLM-5.3-Flash (${TIER} bpw) into GPU VRAM"
+step_header 6 "Loading ${MODEL_NAME} into GPU VRAM"
 stop_all_engines
 
 nohup python3 /content/project-maya/serve/server.py \
@@ -4760,7 +5048,7 @@ LOAD_THREADS="$((NPROC / 2))"
 step_header 1 "Preparing storage split (tmpfs RAM disk + /content disk)"
 stop_all_engines
 # Free GLM-5.3 and Qwen4 model caches if switching models on the same VM
-rm -rf /content/models/MikeRoz-* /content/models/dflash2 /content/models/qwen4-* /content/models/qwen4-nvfp4-* 2>/dev/null || true
+rm -rf /dev/shm/maya-slots /content/models/MikeRoz-* /content/models/turboderp-* /content/models/dflash2 /content/models/qwen4-* /content/models/qwen4-nvfp4-* 2>/dev/null || true
 
 RAM_BASE="/mnt/ds4-ram"
 mkdir -p "$RAM_BASE"
@@ -5093,7 +5381,7 @@ run_remote_provision() {
   elif [ "$MODEL_FAMILY" = "qwen4-nvfp4" ]; then
     remote_cmd="bash -s -- $(printf '%q ' "$HF_REPO" "$MODEL_DIR" "$MODEL_NAME" "$CTX" "$QWEN_NVFP4_SPEC" "$QWEN_NVFP4_KV" "$QWEN_NVFP4_MOE" "$MODEL_PROFILE" "$LOCAL_IS_TTY" "$QWEN_NVFP4_HICACHE_GB")"
   elif [ "$MODEL_FAMILY" = "glm53" ]; then
-    remote_cmd="bash -s -- $(printf '%q ' "$HF_REPO" "$MODEL_DIR" "$CTX" "$SPEC_MIN_P" "$TIER" "$MODEL_ENGINE" "$MODEL_PROFILE" "$PARALLEL" "$GLM_KV" "$LOCAL_IS_TTY")"
+    remote_cmd="bash -s -- $(printf '%q ' "$HF_REPO" "$HF_REV" "$MODEL_DIR" "$MODEL_NAME" "$GLM_VARIANT" "$CTX" "$SPEC_MIN_P" "$TIER" "$MODEL_ENGINE" "$MODEL_PROFILE" "$PARALLEL" "$GLM_KV" "$LOCAL_IS_TTY")"
   else
     remote_cmd="bash -s -- $(printf '%q ' "$CTX" "$DS4_DRAFTER" "$MODEL_PROFILE" "$PARALLEL" "$LOCAL_IS_TTY")"
   fi

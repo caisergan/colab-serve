@@ -16,6 +16,23 @@ import { Button, Select, Switch } from "@/components/ui/primitives";
 import { Panel, Segmented, StatusDot, Surface } from "@/components/ui/kit";
 import { useCopy } from "@/components/streams/streamUtils";
 
+const GLM53_STOCK_BRANCH: Record<string, string> = {
+  "2.51": "sc_2.60bpw",
+  "3.05": "sc_3.10bpw",
+  "4.05": "sc_4.10bpw",
+};
+
+function displayRepo(model: { id: ModelFamily; repo: string }, draft: Record<string, unknown>): string {
+  if (model.id !== "glm53") return model.repo;
+  const tier = fieldValueToString(draft.tier) || "3.05";
+  const variant = fieldValueToString(draft.variant) || "stock";
+  if (variant === "uncensored") {
+    return `MikeRoz/GLM-5.3-Flash-Uncensored-${tier}bpw-h6-exl3`;
+  }
+  const branch = GLM53_STOCK_BRANCH[tier] ?? "sc_3.10bpw";
+  return `turboderp/GLM-5.3-Flash-exl3 (${branch})`;
+}
+
 function servingFamily(modelId: string | null): ModelFamily | null {
   if (!modelId) return null;
   const m = modelId.toLowerCase();
@@ -183,7 +200,7 @@ export function ModelsPage({
                 <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-success"><StatusDot tone="success" pulse /> serving</span>
               )}
             </div>
-            <div className="mt-1 truncate font-mono text-[11.5px] text-muted-foreground">{model.repo}</div>
+            <div className="mt-1 truncate font-mono text-[11.5px] text-muted-foreground">{displayRepo(model, draft)}</div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {!isDefault && (

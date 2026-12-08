@@ -123,22 +123,23 @@ MODEL_CATALOG = [
     },
     {
         "id": "glm53",
-        "title": "GLM-5.3-Flash Uncensored",
+        "title": "GLM-5.3-Flash 321B",
         "shortTitle": "GLM-5.3 321B",
-        "badge": "321B MoE",
+        "badge": "321B MoE · 2–4 agents",
         "gpuRequirement": "G4 / H100",
         "gpus": ["G4", "H100", "auto"],
-        "engine": "Project Maya Maxrio9 v3 + Multi-DFlash2",
-        "repo": "MikeRoz/GLM-5.3-Flash-Uncensored-*-exl3",
-        "speed": "99-188 tok/s solo · 141-165 tok/s c=8",
-        "context": "131K-262K · k8v4 / int8 streaming",
-        "setup": "~5-8m cold (98-154 GiB EXL3)",
-        "whenToPick": "Stronger 321B frontier reasoning and heavy refactors without waiting on a 275 GB pull.",
+        "engine": "Maya Maxrio9 v3 · Multi-DFlash2 Q6_K · Batched MoE",
+        "repo": "turboderp/GLM-5.3-Flash-exl3 (sc_*) · MikeRoz Uncensored",
+        "speed": "2–4 agents batched · 99–188 tok/s solo",
+        "context": "131K–262K · 64K VRAM KV · 32 RAM ckpts",
+        "setup": "~5–8m cold (101–156 GiB EXL3)",
+        "whenToPick": "Frontier 321B MoE tuned for 2–4 high-reasoning coding agents (sc_3.10bpw default, 1-click switch to MikeRoz uncensored).",
         "requiresHfToken": False,
         "defaults": {
-            "tier": "2.51",
+            "variant": "stock",
+            "tier": "3.05",
             "ctx": 131072,
-            "profile": "single",
+            "profile": "agents",
             "engine": "v3",
             "kv": "auto",
             "gpu": "G4",
@@ -374,11 +375,14 @@ class SettingsStore:
                     raise ValueError("parallel must be 1..8")
                 entry["parallel"] = p_int
         elif family == "glm53":
-            tier = str(payload.get("tier", "2.51"))
+            variant = str(payload.get("variant", "stock"))
+            if variant not in ("stock", "uncensored"):
+                raise ValueError("Invalid variant")
+            tier = str(payload.get("tier", "3.05"))
             if tier not in ("2.51", "3.05", "4.05"):
                 raise ValueError("Invalid tier")
-            prof = str(payload.get("profile", "single"))
-            if prof not in ("single", "concur", "prefill-fast"):
+            prof = str(payload.get("profile", "agents"))
+            if prof not in ("agents", "single", "concur", "prefill-fast"):
                 raise ValueError("Invalid profile")
             eng = str(payload.get("engine", "v3"))
             if eng not in ("v3", "stock"):
@@ -391,7 +395,9 @@ class SettingsStore:
             gpu = str(payload.get("gpu", "G4"))
             if gpu not in ("auto", "G4", "H100"):
                 raise ValueError("Invalid gpu")
-            entry.update({"tier": tier, "profile": prof, "engine": eng, "kv": kv, "gpu": gpu})
+            entry.update(
+                {"variant": variant, "tier": tier, "profile": prof, "engine": eng, "kv": kv, "gpu": gpu}
+            )
             par = payload.get("parallel")
             if par is not None and str(par).strip() != "":
                 p_int = int(par)
@@ -2815,7 +2821,7 @@ class DashboardApp:
                 cmd.extend(["--gpu", gpu])
         if body.get("profile"):
             prof = str(body["profile"]).lower()
-            if prof in ("speed", "concur", "single", "prefill-fast"):
+            if prof in ("speed", "concur", "agents", "single", "prefill-fast"):
                 cmd.extend(["--profile", prof])
         if body.get("ctx"):
             ctx = int(body["ctx"])
@@ -2850,6 +2856,8 @@ class DashboardApp:
             elif body.get("mtp") is True:
                 cmd.append("--mtp")
         elif family == "glm53":
+            if body.get("variant") in ("stock", "uncensored"):
+                cmd.extend(["--variant", str(body["variant"])])
             if str(body.get("tier") or "") in ("2.51", "3.05", "4.05"):
                 cmd.append(str(body["tier"]))
             if body.get("engine") in ("v3", "stock"):
@@ -2857,6 +2865,15 @@ class DashboardApp:
         elif family == "ds41":
             if body.get("drafter") in ("xs2", "full", "none"):
                 cmd.extend(["--drafter", str(body["drafter"])])
+        if family in ("qwen4", "glm53", "ds41"):
+            par = body.get("parallel")
+            if par is not None and not isinstance(par, bool) and str(par).strip() != "":
+                try:
+                    p_int = int(par)
+                except (TypeError, ValueError):
+                    p_int = 0
+                if 1 <= p_int <= 8:
+                    cmd.extend(["--parallel", str(p_int)])
         if body.get("bench"):
             cmd.append("--bench")
         if body.get("no_wait"):
