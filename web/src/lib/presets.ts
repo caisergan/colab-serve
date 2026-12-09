@@ -246,6 +246,21 @@ export const PRESET_SCHEMA: Record<ModelFamily, PresetGroup[]> = {
           ],
         },
         {
+          key: "parallel",
+          label: "Concurrency slots",
+          hint: "auto uses profile default (agents=4, single=1, concur=8); override for 2–4 agents",
+          kind: "select",
+          options: [
+            { value: "", label: "auto", note: "profile default" },
+            { value: "1", label: "1", note: "solo" },
+            { value: "2", label: "2", note: "2 agents" },
+            { value: "3", label: "3", note: "3 agents" },
+            { value: "4", label: "4", note: "4 agents" },
+            { value: "6", label: "6", note: "6 agents" },
+            { value: "8", label: "8", note: "8 agents" },
+          ],
+        },
+        {
           key: "engine",
           label: "Engine",
           kind: "select",
@@ -384,6 +399,13 @@ export function buildCliPreview(
     if (changed("engine")) parts.push("--engine", val("engine"));
   } else if (family === "ds41") {
     if (changed("drafter")) parts.push("--drafter", val("drafter"));
+  }
+  if (
+    (family === "qwen4" || family === "glm53" || family === "ds41") &&
+    changed("parallel") &&
+    val("parallel") !== ""
+  ) {
+    parts.push("--parallel", val("parallel"));
   }
   return parts.join(" ");
 }
