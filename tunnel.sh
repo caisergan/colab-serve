@@ -378,7 +378,11 @@ detect_model_name() {
     return 0
   fi
   if [ -n "${MODEL_TIER:-}" ]; then
-    printf 'glm-5.3-flash-uncensored-%sbpw' "$MODEL_TIER"
+    case "${MODEL_TITLE:-}" in
+      *Self-Calibrated*) printf 'glm-5.3-flash-sc-%sbpw' "$MODEL_TIER" ;;
+      *Uncensored*)      printf 'glm-5.3-flash-uncensored-%sbpw' "$MODEL_TIER" ;;
+      *)                 printf 'glm-5.3-flash-%sbpw' "$MODEL_TIER" ;;
+    esac
     return 0
   fi
   printf 'colab-g4-model'
@@ -421,7 +425,9 @@ print_ready_summary() {
       *qwen4*nvfp4*)      model_title="Qwen4-35B-A3B Uncensored NVFP4" ;;
       *qwen4*|*qwen*)     model_title="Qwen4-35B-A3B Uncensored" ;;
       *deepseek*|*ds4*)   model_title="DeepSeek-V4.1-Flash Abliterated" ;;
-      *glm*)              model_title="GLM-5.3-Flash Uncensored" ;;
+      *glm*sc*)           model_title="GLM-5.3-Flash Self-Calibrated" ;;
+      *glm*uncensored*)   model_title="GLM-5.3-Flash Uncensored" ;;
+      *glm*)              model_title="GLM-5.3-Flash" ;;
       *)                  model_title="$model_name" ;;
     esac
   fi

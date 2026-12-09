@@ -370,6 +370,8 @@ class SettingsStore:
             )
             par = payload.get("parallel")
             if par is not None and str(par).strip() != "":
+                if isinstance(par, bool):
+                    raise ValueError("parallel must be 1..8")
                 p_int = int(par)
                 if not (1 <= p_int <= 8):
                     raise ValueError("parallel must be 1..8")
@@ -378,7 +380,8 @@ class SettingsStore:
             variant = str(payload.get("variant", "stock"))
             if variant not in ("stock", "uncensored"):
                 raise ValueError("Invalid variant")
-            tier = str(payload.get("tier", "3.05"))
+            tier_raw = str(payload.get("tier", "3.05"))
+            tier = {"2.60": "2.51", "3.10": "3.05", "4.10": "4.05"}.get(tier_raw, tier_raw)
             if tier not in ("2.51", "3.05", "4.05"):
                 raise ValueError("Invalid tier")
             prof = str(payload.get("profile", "agents"))
@@ -400,6 +403,8 @@ class SettingsStore:
             )
             par = payload.get("parallel")
             if par is not None and str(par).strip() != "":
+                if isinstance(par, bool):
+                    raise ValueError("parallel must be 1..8")
                 p_int = int(par)
                 if not (1 <= p_int <= 8):
                     raise ValueError("parallel must be 1..8")
@@ -417,6 +422,8 @@ class SettingsStore:
             entry.update({"drafter": dr, "profile": prof, "gpu": gpu})
             par = payload.get("parallel")
             if par is not None and str(par).strip() != "":
+                if isinstance(par, bool):
+                    raise ValueError("parallel must be 1..8")
                 p_int = int(par)
                 if not (1 <= p_int <= 8):
                     raise ValueError("parallel must be 1..8")
@@ -1562,15 +1569,21 @@ def probe_model_server(port: int) -> Dict[str, Any]:
                 out["online"] = True
                 if items and isinstance(items[0], dict):
                     first = items[0]
+                    meta = first.get("meta") if isinstance(first.get("meta"), dict) else {}
                     out["model_id"] = first.get("id")
-                    out["max_model_len"] = first.get("max_model_len") or (first.get("meta") or {}).get("n_ctx_train")
+                    out["max_model_len"] = (
+                        first.get("max_model_len")
+                        or first.get("context_length")
+                        or meta.get("n_ctx_train")
+                        or meta.get("n_ctx")
+                    )
                     owned = str(first.get("owned_by", "")).lower()
                     if "sglang" in owned:
                         out["engine"] = "SGLang"
-                    elif "llamacpp" in owned or first.get("meta"):
-                        out["engine"] = "llama.cpp"
                     elif "maya" in owned:
                         out["engine"] = "Project Maya"
+                    elif "llamacpp" in owned or "n_ctx_train" in meta:
+                        out["engine"] = "llama.cpp"
     except Exception:
         return out
 
@@ -1589,15 +1602,15 @@ def probe_model_server(port: int) -> Dict[str, Any]:
     except Exception:
         pass
 
-    # Optional Prometheus /metrics (SGLang or llama.cpp)
+    # Optional /metrics (Project Maya JSON or SGLang/llama.cpp Prometheus text)
     try:
         with urllib.request.urlopen(f"{base}/metrics", timeout=1.0) as resp:
             if resp.status == 200:
                 txt = resp.read().decode("utf-8", errors="replace")
 
-                def find_metric(names: List[str]) -> Optional[float]:
+                def find_metric(src: str, names: List[str]) -> Optional[float]:
                     for nm in names:
-                        m = re.search(rf"^{re.escape(nm)}(?:\{{[^}}]*\}})?\s+([0-9eE.+_-]+)", txt, re.M)
+                        m = re.search(rf"^{re.escape(nm)}(?:\{{[^}}]*\}})?\s+([0-9eE.+_-]+)", src, re.M)
                         if m:
                             try:
                                 return float(m.group(1))
@@ -1605,25 +1618,88 @@ def probe_model_server(port: int) -> Dict[str, Any]:
                                 pass
                     return None
 
-                chr_val = find_metric(["sglang:cache_hit_rate"])
-                if chr_val is not None:
-                    out["cache_hit_rate_pct"] = round(chr_val * 100.0 if chr_val <= 1.0 else chr_val, 1)
+                stripped = txt.lstrip()
+                if stripped.startswith("{"):
+                    m = json.loads(stripped)
+                    if isinstance(m, dict) and isinstance(m.get("engine"), dict):
+                        out["engine"] = "Project Maya"
+                        eng = m["engine"]
+                        live = m.get("live") if isinstance(m.get("live"), dict) else {}
+                        tiers = m.get("tiers") if isinstance(m.get("tiers"), dict) else {}
+                        tnow = tiers.get("now") if isinstance(tiers.get("now"), dict) else {}
+                        if not out["max_model_len"]:
+                            out["max_model_len"] = eng.get("max_context") or eng.get("context")
+                        spec = eng.get("speculation")
+                        if isinstance(spec, list) and spec:
+                            out["spec_algo"] = ", ".join(str(x) for x in spec)
+                        elif eng.get("dflash"):
+                            out["spec_algo"] = "DFlash2"
+                        elif eng.get("mtp"):
+                            out["spec_algo"] = "MTP"
+                        if eng.get("kv"):
+                            out["kv_dtype"] = str(eng["kv"])
+                        if live.get("active") is not None:
+                            try:
+                                out["running_reqs"] = int(live["active"])
+                            except (TypeError, ValueError):
+                                pass
+                        if live.get("queued") is not None:
+                            try:
+                                out["queued_reqs"] = int(live["queued"])
+                            except (TypeError, ValueError):
+                                pass
+                        for cand in (live.get("tok_s"), live.get("tok_s_mean"), tnow.get("tok_s")):
+                            if isinstance(cand, (int, float)) and not isinstance(cand, bool) and cand > 0:
+                                out["server_gen_tok_s"] = round(float(cand), 1)
+                                break
+                        try:
+                            with urllib.request.urlopen(f"{base}/metrics/prometheus", timeout=0.8) as presp:
+                                if presp.status == 200:
+                                    ptxt = presp.read().decode("utf-8", errors="replace")
+                                    prompt_toks = find_metric(ptxt, ["llamacpp:prompt_tokens_total"])
+                                    cached_toks = find_metric(ptxt, ["llamacpp:prompt_tokens_cached_total"])
+                                    if (
+                                        prompt_toks is not None
+                                        and cached_toks is not None
+                                        and (prompt_toks + cached_toks) > 0
+                                    ):
+                                        out["cache_hit_rate_pct"] = round(
+                                            cached_toks / (prompt_toks + cached_toks) * 100.0, 1
+                                        )
+                                    if out["server_gen_tok_s"] is None:
+                                        gt = find_metric(ptxt, ["llamacpp:predicted_tokens_seconds"])
+                                        if gt is not None:
+                                            out["server_gen_tok_s"] = round(gt, 1)
+                                    if out["running_reqs"] is None:
+                                        rr = find_metric(ptxt, ["llamacpp:requests_processing"])
+                                        if rr is not None:
+                                            out["running_reqs"] = int(rr)
+                                    if out["queued_reqs"] is None:
+                                        qr = find_metric(ptxt, ["llamacpp:requests_deferred"])
+                                        if qr is not None:
+                                            out["queued_reqs"] = int(qr)
+                        except Exception:
+                            pass
+                else:
+                    chr_val = find_metric(txt, ["sglang:cache_hit_rate"])
+                    if chr_val is not None:
+                        out["cache_hit_rate_pct"] = round(chr_val * 100.0 if chr_val <= 1.0 else chr_val, 1)
 
-                kv_val = find_metric(["sglang:token_usage", "llamacpp:kv_cache_usage_ratio"])
-                if kv_val is not None:
-                    out["kv_usage_pct"] = round(kv_val * 100.0 if kv_val <= 1.0 else kv_val, 1)
+                    kv_val = find_metric(txt, ["sglang:token_usage", "llamacpp:kv_cache_usage_ratio"])
+                    if kv_val is not None:
+                        out["kv_usage_pct"] = round(kv_val * 100.0 if kv_val <= 1.0 else kv_val, 1)
 
-                gt = find_metric(["sglang:gen_throughput", "llamacpp:predicted_tokens_seconds"])
-                if gt is not None:
-                    out["server_gen_tok_s"] = round(gt, 1)
+                    gt = find_metric(txt, ["sglang:gen_throughput", "llamacpp:predicted_tokens_seconds"])
+                    if gt is not None:
+                        out["server_gen_tok_s"] = round(gt, 1)
 
-                rr = find_metric(["sglang:num_running_reqs", "llamacpp:requests_processing"])
-                if rr is not None:
-                    out["running_reqs"] = int(rr)
+                    rr = find_metric(txt, ["sglang:num_running_reqs", "llamacpp:requests_processing"])
+                    if rr is not None:
+                        out["running_reqs"] = int(rr)
 
-                qr = find_metric(["sglang:num_queue_reqs", "llamacpp:requests_deferred"])
-                if qr is not None:
-                    out["queued_reqs"] = int(qr)
+                    qr = find_metric(txt, ["sglang:num_queue_reqs", "llamacpp:requests_deferred"])
+                    if qr is not None:
+                        out["queued_reqs"] = int(qr)
     except Exception:
         pass
 
@@ -2858,8 +2934,10 @@ class DashboardApp:
         elif family == "glm53":
             if body.get("variant") in ("stock", "uncensored"):
                 cmd.extend(["--variant", str(body["variant"])])
-            if str(body.get("tier") or "") in ("2.51", "3.05", "4.05"):
-                cmd.append(str(body["tier"]))
+            tier_raw = str(body.get("tier") or "")
+            tier_norm = {"2.60": "2.51", "3.10": "3.05", "4.10": "4.05"}.get(tier_raw, tier_raw)
+            if tier_norm in ("2.51", "3.05", "4.05"):
+                cmd.append(tier_norm)
             if body.get("engine") in ("v3", "stock"):
                 cmd.extend(["--engine", str(body["engine"])])
         elif family == "ds41":

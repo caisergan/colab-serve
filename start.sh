@@ -4702,10 +4702,17 @@ if ram_resident:
 if tier_gb > (vram_gib - 4.0):
     env["MAYA_GLM_PROMOTE_MIN"] = "4"
 
-if parallel == 1 and tier_gb <= (vram_gib + 6.0):
+# NEVER combine MAYA_GLM_WIN_ROUTE_GLOBAL=1 with win_all_cpu_now
+# (MAYA_GLM_PCIE_SHARE=0.00, MAYA_GLM_WIN_ALLCPU=1, or MAYA_GLM_WIN_ALLCPU_MAX_T):
+# moe_route_win_global_kernel ignores cpu_plan and allocates VRAM spare slots,
+# while glm_window.cu / glm_rows.cu skip moe_fetch_win when win_all_cpu_now is true,
+# promoting uninitialized VRAM slots and corrupting router scores.
+all_cpu_solo = (parallel == 1 and tier_gb <= (vram_gib + 6.0))
+if all_cpu_solo:
     env["MAYA_GLM_PCIE_SHARE"] = "0.00"
 else:
-    env["MAYA_GLM_WIN_ALLCPU_MAX_T"] = "8"
+    env["MAYA_GLM_WIN_ALLCPU"] = "0"
+    env["MAYA_GLM_PCIE_SHARE"] = "0.30"
 
 if engine_mode == "v3":
     # Maxrio9 glm53-dflash-opt-v3 verified flags
@@ -4719,16 +4726,28 @@ if engine_mode == "v3":
         "MAYA_GLM_WIN_STAGGER": "0",
         "MAYA_GLM_WIN_KDA_FUSED": "1",
         "MAYA_GLM_WIN_ROUTE_FUSED": "1",
-        "MAYA_GLM_WIN_ROUTE_GLOBAL": "1",
-        "MAYA_GLM_WIN_ROUTE_PARW": "1",
-        "MAYA_GLM_WIN_ROUTE_PARX": "1",
         "MAYA_GLM_WIN_FETCH_OVERLAP": "1",
         "MAYA_GLM_WIN_CPU_MERGE": "1",
-        "MAYA_GLM_WIN_SCRATCH_16": "1",
         "MAYA_GLM_WIN_EARLY_ROUTE": "1",
         "MAYA_GLM_CPU_PIN_1S": "1",
         "MAYA_GLM_X3_OVERSUB": "2",
     })
+    if all_cpu_solo:
+        # Disable global window routing so moe_route_win_kernel honors cpu_plan == 0x876543210
+        env.update({
+            "MAYA_GLM_WIN_ROUTE_GLOBAL": "0",
+            "MAYA_GLM_WIN_ROUTE_PARW": "0",
+            "MAYA_GLM_WIN_ROUTE_PARX": "0",
+        })
+    else:
+        env.update({
+            "MAYA_GLM_WIN_ROUTE_GLOBAL": "1",
+            "MAYA_GLM_WIN_ROUTE_PARW": "1",
+            "MAYA_GLM_WIN_ROUTE_PARX": "1",
+            "MAYA_GLM_WIN_PCIE_PCT": "25",
+            "MAYA_GLM_WIN_PCIE_CAP": "4",
+            "MAYA_GLM_WIN_PCIE_PROMO_ONLY": "1",
+        })
     if cuda_arch >= 80:
         env.update({
             "MAYA_GLM_PRESTAGE_PROP": "1",
@@ -4800,7 +4819,7 @@ with open("/content/maya-glm53.json", "w") as f:
 print(f"{kv_desc} | ram_resident={int(ram_resident)} | slots={slot_dir}({slot_gb}G) | amx={has_amx_bf16}")
 PY
 )"
-if [ "$GLM_KV" = "k8v4" ] && { [ "$CTX" -gt 131072 ] || [ "$PARALLEL" -ge 4 ]; }; then
+if [ "$GLM_KV" = "k8v4" ] && { [ "$CTX" -gt 131072 ] || { [ "$PARALLEL" -ge 4 ] && [ "$CTX" -ge 131072 ]; }; }; then
   step_warn "--kv k8v4 disables --kv-streaming (incompatible with --kv-resident); ensure VRAM fits ${PARALLEL}x${CTX}"
 fi
 step_ok "Config ready: ${KV_SUMMARY}, engine=${ENGINE_MODE}, profile=${MODEL_PROFILE}, parallel=${PARALLEL}, CPU_LANE=${CPU_LANE}"

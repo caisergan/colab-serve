@@ -419,6 +419,7 @@ function FieldRow({
 function coerce(field: PresetField, v: string): unknown {
   if (field.kind !== "select") return v;
   if (field.numeric) return Number(v);
+  if (field.key === "parallel") return v === "" ? "" : Number(v);
   if (field.key === "hicache_gb") return v === "auto" ? "auto" : Number(v);
   return v;
 }
